@@ -8,6 +8,7 @@ import socket
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from pathlib import Path
 
@@ -18,11 +19,25 @@ def runtime_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def log_path() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AM-CONNECT"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "panel.log"
+
+
+def write_log(text: str) -> None:
+    try:
+        path = log_path()
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(text.rstrip() + "\n")
+    except OSError:
+        return
+
+
 def configure_environment() -> tuple[str, int, str]:
-    port = int(os.getenv("PORT", "8000"))
+    start = int(os.getenv("PORT", "8000"))
     probe = "127.0.0.1"
-    if not _port_free(probe, port):
-        port = _find_free_port(probe, port)
+    port = _find_bindable_port(start)
     panel_url = f"http://127.0.0.1:{port}"
     os.environ["USE_SSL"] = "false"
     os.environ["HOST"] = "0.0.0.0"
@@ -43,40 +58,67 @@ def _loopback(url: str) -> bool:
     return "://127.0.0.1" in lowered or "://localhost" in lowered or "://0.0.0.0" in lowered
 
 
-def _port_free(host: str, port: int) -> bool:
+def _port_open(host: str, port: int) -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.3)
-        return sock.connect_ex((host, port)) != 0
+        return sock.connect_ex((host, port)) == 0
 
 
-def _find_free_port(host: str, start: int) -> int:
-    for port in range(start, start + 20):
-        if _port_free(host, port):
+def _can_bind(port: int) -> bool:
+    """True when Windows will actually let the panel listen on this port."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("0.0.0.0", port))
+        except OSError:
+            return False
+    return True
+
+
+def _find_bindable_port(start: int, span: int = 100) -> int:
+    for port in range(start, start + span):
+        if _can_bind(port):
             return port
-    raise RuntimeError("No hay un puerto libre para AM-CONNECT")
+    raise RuntimeError(
+        f"Windows no deja usar los puertos {start}-{start + span - 1}."
+    )
 
 
-def wait_for_server(host: str, port: int, timeout: float = 25.0) -> bool:
+def wait_for_server(host: str, port: int, timeout: float = 90.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if not _port_free(host, port):
+        if _port_open(host, port):
             return True
         time.sleep(0.2)
     return False
 
 
-def start_server(root: Path) -> None:
-    sys.path.insert(0, str(root / "server"))
-    os.chdir(root)
-    import uvicorn
-    import main as server_main
+def start_server(root: Path, errors: list) -> None:
+    try:
+        sys.path.insert(0, str(root / "server"))
+        os.chdir(root)
+        import asyncio
+        import uvicorn
+        import main as server_main
 
-    uvicorn.run(
-        server_main.app,
-        host=os.environ["HOST"],
-        port=int(os.environ["PORT"]),
-        log_level="info",
-    )
+        config = uvicorn.Config(
+            server_main.app,
+            host=os.environ["HOST"],
+            port=int(os.environ["PORT"]),
+            log_level="info",
+        )
+        server = uvicorn.Server(config)
+        write_log(f"Abriendo panel en {os.environ['HOST']}:{os.environ['PORT']}")
+        # Signal handlers only work on the main thread. The window uses that
+        # thread, so the panel server skips them.
+        serve = getattr(server, "_serve", None)
+        if serve is None:
+            server.install_signal_handlers = lambda: None
+            asyncio.run(server.serve())
+        else:
+            asyncio.run(serve())
+    except Exception as exc:
+        errors.append(exc)
+        write_log(traceback.format_exc())
 
 
 def show_window(public_url: str, store_url: str) -> None:
@@ -118,25 +160,59 @@ def _store_url(root: Path, port: int) -> str:
     return f"http://127.0.0.1:{port}"
 
 
-def main() -> None:
-    root = runtime_root()
-    host, port, public_url = configure_environment()
-    thread = threading.Thread(target=start_server, args=(root,), daemon=True)
-    thread.start()
-    if wait_for_server(host, port):
-        webbrowser.open(public_url)
-        show_window(public_url, _store_url(root, port))
-        return
+def _failure_message(errors: list) -> str:
+    detail = str(errors[0]).strip() if errors else "El servidor no arranco."
+    return (
+        "No se pudo abrir el panel.\n\n"
+        f"{detail}\n\n"
+        f"El detalle quedo en:\n{log_path()}"
+    )
 
+
+def main() -> None:
     import tkinter as tk
     from tkinter import messagebox
 
+    try:
+        root = runtime_root()
+        host, port, public_url = configure_environment()
+    except Exception as exc:
+        write_log(traceback.format_exc())
+        fail = tk.Tk()
+        fail.withdraw()
+        messagebox.showerror("AM-CONNECT", _failure_message([exc]))
+        return
+
+    errors: list = []
+    thread = threading.Thread(target=start_server, args=(root, errors), daemon=True)
+    thread.start()
+
+    splash = tk.Tk()
+    splash.title("AM-CONNECT")
+    splash.geometry("360x120")
+    splash.resizable(False, False)
+    tk.Label(splash, text="Abriendo el panel...", font=("Segoe UI", 14)).pack(pady=28)
+    splash.update()
+
+    deadline = time.time() + 90
+    while time.time() < deadline:
+        if _port_open(host, port):
+            splash.destroy()
+            webbrowser.open(public_url)
+            show_window(public_url, _store_url(root, port))
+            return
+        if errors or not thread.is_alive():
+            break
+        splash.update()
+        time.sleep(0.2)
+
+    splash.destroy()
+    if not errors and thread.is_alive():
+        errors.append(RuntimeError("El panel tardo demasiado en arrancar."))
     fail = tk.Tk()
     fail.withdraw()
-    messagebox.showerror(
-        "AM-CONNECT",
-        "No se pudo abrir el panel. El puerto esta ocupado o el servidor no arranco.",
-    )
+    messagebox.showerror("AM-CONNECT", _failure_message(errors), parent=fail)
+    fail.destroy()
 
 
 if __name__ == "__main__":
