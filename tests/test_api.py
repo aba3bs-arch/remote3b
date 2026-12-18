@@ -68,6 +68,7 @@ def test_dashboard_and_session_pages():
     session = client.get("/session")
     assert session.status_code == 200
     assert "Sesion remota" in session.text
+    assert "keyboardToggleButton" in session.text
 
 
 def test_register_store_computer_and_installer():
@@ -101,6 +102,41 @@ def test_register_store_computer_and_installer():
     agent = client.get("/install/agent.py")
     assert agent.status_code == 200
     assert b"RemoteAgent" in agent.content
+
+    mapper = client.get("/install/remote_input.py")
+    assert mapper.status_code == 200
+    assert b"def resolve_key" in mapper.content
+    assert "remote_input.py" in script.text
+
+
+def test_input_event_is_forwarded(monkeypatch):
+    headers = _auth_headers()
+    created = client.post(
+        "/api/devices/register",
+        params={"device_name": "3B Control", "os": "Windows"},
+        headers=headers,
+    )
+    device_id = created.json()["device_id"]
+    sent = {}
+
+    async def fake_send(target, message):
+        sent["device_id"] = target
+        sent["message"] = message
+        return True
+
+    monkeypatch.setitem(main.connection_manager.active_connections, device_id, object())
+    monkeypatch.setattr(main.connection_manager, "send_to", fake_send)
+
+    response = client.post(
+        f"/api/devices/{device_id}/input",
+        headers={**headers, "Content-Type": "application/json"},
+        json={"event": "key_down", "key": "ArrowLeft", "code": "ArrowLeft", "ctrl": True},
+    )
+    assert response.status_code == 200, response.text
+    assert sent["device_id"] == device_id
+    assert sent["message"]["event"] == "key_down"
+    assert sent["message"]["code"] == "ArrowLeft"
+    assert sent["message"]["ctrl"] is True
 
 
 def test_offline_screenshot_returns_503():

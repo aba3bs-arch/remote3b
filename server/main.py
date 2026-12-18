@@ -591,17 +591,8 @@ async def session_viewer_socket(websocket: WebSocket, device_id: str, token: Opt
         while True:
             data = await websocket.receive_json()
             msg_type = data.get("type")
-            if msg_type == "input":
-                await connection_manager.send_to(device_id, {
-                    "type": "input",
-                    "event": data.get("event"),
-                    "x": data.get("x"),
-                    "y": data.get("y"),
-                    "button": data.get("button"),
-                    "key": data.get("key"),
-                    "dx": data.get("dx"),
-                    "dy": data.get("dy"),
-                })
+            if msg_type == "input" and data.get("event"):
+                await connection_manager.send_to(device_id, _input_forward(data))
             elif msg_type == "screenshot":
                 await connection_manager.send_to(device_id, {
                     "type": "screenshot",
@@ -627,8 +618,41 @@ class InputPayload(BaseModel):
     y: Optional[float] = None
     button: Optional[str] = None
     key: Optional[str] = None
+    code: Optional[str] = None
     dx: Optional[float] = None
     dy: Optional[float] = None
+    alt: Optional[bool] = None
+    ctrl: Optional[bool] = None
+    meta: Optional[bool] = None
+    shift: Optional[bool] = None
+    repeat: Optional[bool] = None
+
+
+def _flag(data: dict, *names: str) -> bool:
+    for name in names:
+        if data.get(name):
+            return True
+    return False
+
+
+def _input_forward(data: dict) -> dict:
+    """Keep the browser event and the fields the agent needs to inject it."""
+    return {
+        "type": "input",
+        "event": data.get("event"),
+        "x": data.get("x"),
+        "y": data.get("y"),
+        "button": data.get("button"),
+        "key": data.get("key"),
+        "code": data.get("code"),
+        "dx": data.get("dx"),
+        "dy": data.get("dy"),
+        "alt": _flag(data, "alt", "altKey"),
+        "ctrl": _flag(data, "ctrl", "ctrlKey"),
+        "meta": _flag(data, "meta", "metaKey"),
+        "shift": _flag(data, "shift", "shiftKey"),
+        "repeat": _flag(data, "repeat"),
+    }
 
 
 @app.post("/api/devices/{device_id}/input")
@@ -642,16 +666,8 @@ async def send_input_event(
     if device_id not in connection_manager.active_connections:
         raise HTTPException(status_code=503, detail="Device is offline")
 
-    sent = await connection_manager.send_to(device_id, {
-        "type": "input",
-        "event": payload.event,
-        "x": payload.x,
-        "y": payload.y,
-        "button": payload.button,
-        "key": payload.key,
-        "dx": payload.dx,
-        "dy": payload.dy,
-    })
+    body = payload.model_dump() if hasattr(payload, "model_dump") else payload.dict()
+    sent = await connection_manager.send_to(device_id, _input_forward(body))
     if not sent:
         raise HTTPException(status_code=503, detail="Unable to reach device")
     _record_audit("input_sent", user_id, device_id, {"event": payload.event})
@@ -747,6 +763,15 @@ async def download_agent_script():
     if not agent_file.exists():
         raise HTTPException(status_code=404, detail="Agent script not found")
     return FileResponse(agent_file, media_type="text/x-python", filename="agent.py")
+
+
+@app.get("/install/remote_input.py")
+async def download_remote_input_script():
+    """Serve the mouse and keyboard mapper used by the Python agent."""
+    script = BASE_DIR / "client" / "remote_input.py"
+    if not script.exists():
+        raise HTTPException(status_code=404, detail="Remote input script not found")
+    return FileResponse(script, media_type="text/x-python", filename="remote_input.py")
 
 
 @app.get("/api/me")

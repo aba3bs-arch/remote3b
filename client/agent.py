@@ -14,7 +14,7 @@ import subprocess
 import platform
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Dict
 
 import aiohttp
 import psutil
@@ -24,6 +24,8 @@ from io import BytesIO
 import ssl
 
 from dotenv import load_dotenv
+
+from remote_input import RemoteInput
 
 # Load environment variables
 load_dotenv()
@@ -75,21 +77,48 @@ class RemoteAgent:
         self._heartbeat_task = None
         self._mouse = None
         self._keyboard = None
+        self._input = None
         self._input_ready = False
+        self._input_warned = False
         self._monitor = None
         self._init_input()
 
     def _init_input(self) -> None:
         try:
-            from pynput.mouse import Controller as MouseController
             from pynput.keyboard import Controller as KeyboardController
+            from pynput.keyboard import Key
+            from pynput.mouse import Button
+            from pynput.mouse import Controller as MouseController
 
             self._mouse = MouseController()
             self._keyboard = KeyboardController()
+            buttons = {
+                "left": Button.left,
+                "right": Button.right,
+                "middle": Button.middle,
+            }
+
+            def key_for(kind: str, value: str):
+                if kind == "special":
+                    return getattr(Key, value)
+                return value
+
+            def button_for(name: str):
+                return buttons.get((name or "left").lower(), Button.left)
+
+            self._input = RemoteInput(self._mouse, self._keyboard, key_for, button_for)
             self._input_ready = True
+            self._refresh_monitor()
         except Exception as exc:
             logger.warning(f"Remote input unavailable: {exc}")
             self._input_ready = False
+
+    def _refresh_monitor(self) -> None:
+        try:
+            with mss.mss() as sct:
+                self._monitor = sct.monitors[1] if len(sct.monitors) > 1 else sct.monitors[0]
+        except Exception as exc:
+            logger.debug(f"Monitor size unavailable: {exc}")
     
     async def connect(self) -> bool:
         """
@@ -327,83 +356,22 @@ class RemoteAgent:
             })
 
     async def _handle_input(self, message: Dict) -> None:
-        """Inject authorized mouse/keyboard events on this computer."""
-        if not self._input_ready:
-            logger.warning("Input requested but pynput is not available")
+        """Inject authorized mouse and keyboard events on this computer."""
+        if not self._input_ready or self._input is None:
+            if not self._input_warned:
+                self._input_warned = True
+                logger.warning("Input requested but pynput is not available")
+                await self.send_message({
+                    'type': 'agent_error',
+                    'error': 'Este equipo no puede usar mouse ni teclado. Reinstala el agente.',
+                    'timestamp': datetime.now().isoformat()
+                })
             return
 
-        event = message.get('event')
         try:
-            if event in {'mouse_move', 'mouse_down', 'mouse_up', 'click'}:
-                self._apply_mouse_position(message.get('x'), message.get('y'))
-            if event in {'mouse_down', 'click'}:
-                self._mouse.press(self._mouse_button(message.get('button')))
-            if event in {'mouse_up', 'click'}:
-                self._mouse.release(self._mouse_button(message.get('button')))
-            if event == 'scroll':
-                self._mouse.scroll(int(message.get('dx') or 0), int(message.get('dy') or 0))
-            if event in {'key_down', 'key_up', 'key'}:
-                key = self._keyboard_key(message.get('key'))
-                if event == 'key_up':
-                    self._keyboard.release(key)
-                else:
-                    self._keyboard.press(key)
-                    if event == 'key':
-                        self._keyboard.release(key)
+            self._input.handle(message, self._monitor)
         except Exception as exc:
             logger.error(f"Error injecting input: {exc}")
-
-    def _apply_mouse_position(self, rel_x, rel_y) -> None:
-        if rel_x is None or rel_y is None:
-            return
-        monitor = self._monitor or {"left": 0, "top": 0, "width": 1920, "height": 1080}
-        x = int(monitor.get('left', 0) + float(rel_x) * monitor.get('width', 1))
-        y = int(monitor.get('top', 0) + float(rel_y) * monitor.get('height', 1))
-        self._mouse.position = (x, y)
-
-    def _mouse_button(self, name: Optional[str]):
-        from pynput.mouse import Button
-        mapping = {
-            "left": Button.left,
-            "right": Button.right,
-            "middle": Button.middle,
-        }
-        return mapping.get((name or "left").lower(), Button.left)
-
-    def _keyboard_key(self, name: Optional[str]):
-        from pynput.keyboard import Key
-        if not name:
-            return ""
-        special = {
-            "enter": Key.enter,
-            "return": Key.enter,
-            "tab": Key.tab,
-            "esc": Key.esc,
-            "escape": Key.esc,
-            "backspace": Key.backspace,
-            "delete": Key.delete,
-            "space": Key.space,
-            "shift": Key.shift,
-            "ctrl": Key.ctrl,
-            "control": Key.ctrl,
-            "alt": Key.alt,
-            "meta": Key.cmd,
-            "cmd": Key.cmd,
-            "up": Key.up,
-            "down": Key.down,
-            "left": Key.left,
-            "right": Key.right,
-            "home": Key.home,
-            "end": Key.end,
-            "pageup": Key.page_up,
-            "pagedown": Key.page_down,
-        }
-        lowered = str(name).lower()
-        if lowered in special:
-            return special[lowered]
-        if lowered.startswith("f") and lowered[1:].isdigit():
-            return getattr(Key, lowered, name)
-        return name if len(name) == 1 else name
     
     async def _handle_file_download(self, message: Dict) -> None:
         """

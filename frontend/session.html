@@ -27,7 +27,7 @@
               </div>
             </div>
           </div>
-          <img id="screenImage" class="screen-image" alt="Captura de pantalla remota" hidden />
+          <img id="screenImage" class="screen-image is-controlling" alt="Captura de pantalla remota" tabindex="0" hidden />
           <div id="screenStatus" class="screen-status">Esperando captura autorizada...</div>
         </div>
       </section>
@@ -53,7 +53,7 @@
             <button type="button" title="Zoom">Zoom</button>
             <button type="button" title="Captura">Cam</button>
             <button id="filePanelButton" type="button" title="Archivos">File</button>
-            <button type="button" title="Teclado">Keys</button>
+            <button id="keyboardToggleButton" class="is-active" type="button" title="Pausar mouse y teclado" aria-pressed="true">Keys</button>
             <button type="button" title="Vista">View</button>
             <button id="adminPanelButton" type="button" title="Administracion">Admin</button>
           </div>
@@ -76,7 +76,7 @@
       </button>
 
       <aside class="operator-note">
-        Esta barra pertenece al panel del operador. No se dibuja dentro de la pantalla remota.
+        Haz clic en la pantalla para usar el mouse y el teclado de la tienda. Pulsa Keys para pausar el control.
       </aside>
 
       <aside class="local-panel" id="filePanel" hidden>
