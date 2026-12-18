@@ -22,11 +22,17 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt pyinstaller pynput aiohttp mss psutil
 
-      - name: Build panel executable
-        run: python -m PyInstaller --noconfirm packaging/am-connect.spec
-
       - name: Build store agent executable
         run: python -m PyInstaller --noconfirm packaging/am-connect-agent.spec
+
+      - name: Stage agent inside the panel
+        shell: cmd
+        run: |
+          mkdir packaging\bundled
+          copy /Y dist\AM-CONNECT-Agent.exe packaging\bundled\AM-CONNECT-Agent.exe
+
+      - name: Build panel executable
+        run: python -m PyInstaller --noconfirm packaging/am-connect.spec
 
       - name: Upload executables
         uses: actions/upload-artifact@v4

@@ -24,7 +24,14 @@ from dotenv import load_dotenv
 
 from connection_manager import ConnectionManager
 from installer import build_windows_installer
-from paths import agent_exe_candidates, detect_lan_ip, is_loopback_url, runtime_root, user_data_dir
+from paths import (
+    agent_exe_candidates,
+    agent_search_dirs,
+    detect_lan_ip,
+    is_loopback_url,
+    runtime_root,
+    user_data_dir,
+)
 from security import SecurityManager
 from store import AppStore
 
@@ -753,7 +760,11 @@ async def download_agent_exe():
                 media_type="application/octet-stream",
                 filename="AM-CONNECT-Agent.exe",
             )
-    raise HTTPException(status_code=404, detail="Agent executable is not bundled yet")
+    searched = ", ".join(str(folder) for folder in agent_search_dirs())
+    raise HTTPException(
+        status_code=404,
+        detail=f"No esta AM-CONNECT-Agent.exe. Carpetas revisadas: {searched}",
+    )
 
 
 @app.get("/install/agent.py")
