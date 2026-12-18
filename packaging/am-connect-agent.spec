@@ -9,6 +9,7 @@ datas = [
 
 hiddenimports = [
     "agent",
+    "remote_input",
     "aiohttp",
     "psutil",
     "mss",

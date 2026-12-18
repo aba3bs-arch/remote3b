@@ -94,7 +94,16 @@ button {
   height: calc(100% - 34px);
   object-fit: contain;
   background: #000;
-  cursor: none;
+  cursor: default;
+}
+
+.screen-image.is-controlling {
+  cursor: crosshair;
+}
+
+.screen-image.is-controlling:focus {
+  box-shadow: inset 0 0 0 2px rgba(33, 137, 214, 0.9);
+  outline: none;
 }
 
 .screen-status {
@@ -231,6 +240,11 @@ button {
 .collapse-button:hover,
 .device-button:hover {
   background: rgba(255, 255, 255, 0.12);
+}
+
+.toolbar-actions button.is-active {
+  background: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 -2px 0 #fff;
 }
 
 .collapse-button {

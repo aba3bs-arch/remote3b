@@ -24,6 +24,9 @@ opencv-python-headless
 # System info
 psutil
 
+# Remote mouse and keyboard on the store agent
+pynput
+
 # Utils
 python-dotenv
 requests

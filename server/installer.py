@@ -75,6 +75,7 @@ Start-Process -FilePath `"$ExePath`" -WorkingDirectory `"$InstallDir`"
     $Python = Get-Python
     New-Item -ItemType Directory -Path (Join-Path $InstallDir "client") -Force | Out-Null
     Invoke-WebRequest -Uri "$ApiUrl/install/agent.py" -OutFile (Join-Path $InstallDir "client\\agent.py")
+    Invoke-WebRequest -Uri "$ApiUrl/install/remote_input.py" -OutFile (Join-Path $InstallDir "client\\remote_input.py")
     Set-Location $InstallDir
     & $Python -m venv .venv
     $VenvPython = Join-Path $InstallDir ".venv\\Scripts\\python.exe"

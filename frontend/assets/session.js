@@ -19,6 +19,7 @@ const refreshScreenButton = document.querySelector("#refreshScreenButton");
 const liveToggleButton = document.querySelector("#liveToggleButton");
 const filePanelButton = document.querySelector("#filePanelButton");
 const adminPanelButton = document.querySelector("#adminPanelButton");
+const keyboardToggleButton = document.querySelector("#keyboardToggleButton");
 const filePanel = document.querySelector("#filePanel");
 const adminPanel = document.querySelector("#adminPanel");
 const downloadPathInput = document.querySelector("#downloadPathInput");
@@ -36,6 +37,12 @@ let liveInterval = null;
 let lastScreenshotTimestamp = null;
 let sessionSocket = null;
 let controlEnabled = true;
+let pointerOnScreen = false;
+let heldButton = null;
+let lastPoint = { x: 0.5, y: 0.5 };
+let moveTimer = null;
+let pendingMove = null;
+const heldLocalKeys = new Set();
 
 deviceNameLabel.textContent = deviceName;
 remoteTabTitle.textContent = deviceName;
@@ -52,14 +59,61 @@ function sessionSocketUrl() {
   return `${wsBase}/ws/session/${encodeURIComponent(deviceId)}?token=${encodeURIComponent(token)}`;
 }
 
-function relativePoint(event) {
-  const rect = screenImage.getBoundingClientRect();
-  const x = (event.clientX - rect.left) / rect.width;
-  const y = (event.clientY - rect.top) / rect.height;
+function imageContentRect(image) {
+  const rect = image.getBoundingClientRect();
+  const naturalW = image.naturalWidth;
+  const naturalH = image.naturalHeight;
+  if (!naturalW || !naturalH || !rect.width || !rect.height) {
+    return rect;
+  }
+  const elementRatio = rect.width / rect.height;
+  const imageRatio = naturalW / naturalH;
+  if (imageRatio > elementRatio) {
+    const height = rect.width / imageRatio;
+    return {
+      left: rect.left,
+      top: rect.top + (rect.height - height) / 2,
+      width: rect.width,
+      height,
+    };
+  }
+  const width = rect.height * imageRatio;
   return {
-    x: Math.min(1, Math.max(0, x)),
-    y: Math.min(1, Math.max(0, y)),
+    left: rect.left + (rect.width - width) / 2,
+    top: rect.top,
+    width,
+    height: rect.height,
   };
+}
+
+function relativePoint(event) {
+  const box = imageContentRect(screenImage);
+  if (!box.width || !box.height) {
+    return null;
+  }
+  const x = (event.clientX - box.left) / box.width;
+  const y = (event.clientY - box.top) / box.height;
+  if (x < 0 || y < 0 || x > 1 || y > 1) {
+    return null;
+  }
+  return { x, y };
+}
+
+function buttonName(button) {
+  if (button === 2) {
+    return "right";
+  }
+  if (button === 1) {
+    return "middle";
+  }
+  return "left";
+}
+
+function updateControlStatus(prefix) {
+  const control = controlEnabled
+    ? "mouse y teclado activos"
+    : "control en pausa (pulsa Keys)";
+  screenStatus.textContent = prefix ? `${prefix} · ${control}` : control;
 }
 
 function sendInput(payload) {
@@ -82,7 +136,8 @@ function showRemoteImage(image, width, height, timestamp) {
   screenImage.hidden = false;
   remotePlaceholder.hidden = true;
   lastScreenshotTimestamp = timestamp;
-  screenStatus.textContent = `Pantalla en vivo ${width || "?"}x${height || "?"} · control de mouse y teclado activo`;
+  screenImage.classList.toggle("is-controlling", controlEnabled);
+  updateControlStatus(`Pantalla en vivo ${width || "?"}x${height || "?"}`);
 }
 
 function connectSessionSocket() {
@@ -213,7 +268,8 @@ async function loadLatestScreenshot() {
     screenImage.hidden = false;
     remotePlaceholder.hidden = true;
     lastScreenshotTimestamp = payload.timestamp;
-    screenStatus.textContent = `Pantalla actualizada: ${payload.timestamp} (${payload.width || "?"}x${payload.height || "?"})`;
+    screenImage.classList.toggle("is-controlling", controlEnabled);
+    updateControlStatus(`Pantalla actualizada ${payload.width || "?"}x${payload.height || "?"}`);
   } catch (error) {
     screenStatus.textContent = `Esperando captura: ${error.message}`;
   }
@@ -390,76 +446,198 @@ if (initialPanel === "files") {
   showPanel(filePanel);
 }
 
+function setControlEnabled(enabled) {
+  if (!enabled && controlEnabled) {
+    releaseRemoteInput();
+  }
+  controlEnabled = enabled;
+  keyboardToggleButton.classList.toggle("is-active", enabled);
+  keyboardToggleButton.setAttribute("aria-pressed", String(enabled));
+  keyboardToggleButton.title = enabled ? "Pausar mouse y teclado" : "Activar mouse y teclado";
+  screenImage.classList.toggle("is-controlling", enabled);
+  const prefix = screenStatus.textContent.split(" · ")[0];
+  updateControlStatus(prefix && !prefix.includes("control") ? prefix : "");
+}
+
+function queueMove(point) {
+  pendingMove = point;
+  if (moveTimer) {
+    return;
+  }
+  moveTimer = window.setTimeout(() => {
+    moveTimer = null;
+    const next = pendingMove;
+    pendingMove = null;
+    if (next) {
+      sendInput({ event: "mouse_move", x: next.x, y: next.y });
+    }
+  }, 30);
+}
+
+function shouldCaptureKey(event) {
+  if (!controlEnabled || !deviceId) {
+    return false;
+  }
+  if (!filePanel.hidden || !adminPanel.hidden || !deviceMenu.hidden) {
+    return false;
+  }
+  if (event.target.closest("input, textarea, select, button")) {
+    return false;
+  }
+  return pointerOnScreen || document.activeElement === screenImage;
+}
+
+function releaseRemoteInput() {
+  if (heldButton) {
+    sendInput({ event: "mouse_up", button: heldButton, x: lastPoint.x, y: lastPoint.y });
+    heldButton = null;
+  }
+  heldLocalKeys.forEach((code) => {
+    sendInput({ event: "key_up", code, key: "" });
+  });
+  heldLocalKeys.clear();
+}
+
+keyboardToggleButton.addEventListener("click", () => {
+  setControlEnabled(!controlEnabled);
+});
+
+screenImage.addEventListener("mouseenter", () => {
+  pointerOnScreen = true;
+});
+
+screenImage.addEventListener("mouseleave", () => {
+  pointerOnScreen = false;
+});
+
 screenImage.addEventListener("mousedown", (event) => {
+  if (!controlEnabled) {
+    return;
+  }
+  const point = relativePoint(event);
+  if (!point) {
+    return;
+  }
   event.preventDefault();
   screenImage.focus();
-  const point = relativePoint(event);
+  lastPoint = point;
+  heldButton = buttonName(event.button);
   sendInput({
     event: "mouse_down",
-    button: event.button === 2 ? "right" : event.button === 1 ? "middle" : "left",
+    button: heldButton,
     x: point.x,
     y: point.y,
   });
 });
 
-screenImage.addEventListener("mouseup", (event) => {
+window.addEventListener("mouseup", (event) => {
+  if (!heldButton) {
+    return;
+  }
   const point = relativePoint(event);
+  if (point) {
+    lastPoint = point;
+  }
+  const button = heldButton;
+  heldButton = null;
   sendInput({
     event: "mouse_up",
-    button: event.button === 2 ? "right" : event.button === 1 ? "middle" : "left",
-    x: point.x,
-    y: point.y,
+    button,
+    x: lastPoint.x,
+    y: lastPoint.y,
   });
 });
 
 screenImage.addEventListener("mousemove", (event) => {
-  if (event.buttons === 0) {
+  if (!controlEnabled || heldButton) {
     return;
   }
   const point = relativePoint(event);
-  sendInput({
-    event: "mouse_move",
-    button: "left",
-    x: point.x,
-    y: point.y,
-  });
+  if (!point) {
+    return;
+  }
+  lastPoint = point;
+  queueMove(point);
+});
+
+window.addEventListener("mousemove", (event) => {
+  if (!controlEnabled || !heldButton) {
+    return;
+  }
+  const point = relativePoint(event);
+  if (!point) {
+    return;
+  }
+  lastPoint = point;
+  queueMove(point);
 });
 
 screenImage.addEventListener("wheel", (event) => {
+  if (!controlEnabled) {
+    return;
+  }
+  const point = relativePoint(event);
+  if (!point) {
+    return;
+  }
   event.preventDefault();
+  lastPoint = point;
   sendInput({
     event: "scroll",
+    x: point.x,
+    y: point.y,
     dx: Math.sign(event.deltaX),
-    dy: -Math.sign(event.deltaY),
+    dy: event.deltaY > 0 ? -1 : event.deltaY < 0 ? 1 : 0,
   });
 }, { passive: false });
 
-screenImage.addEventListener("contextmenu", (event) => event.preventDefault());
-screenImage.tabIndex = 0;
+screenImage.addEventListener("contextmenu", (event) => {
+  if (controlEnabled) {
+    event.preventDefault();
+  }
+});
 
 document.addEventListener("keydown", (event) => {
-  if (filePanel.hidden === false || adminPanel.hidden === false) {
-    return;
-  }
-  if (event.target.closest("input, textarea")) {
+  if (!shouldCaptureKey(event)) {
     return;
   }
   event.preventDefault();
+  if (event.code) {
+    heldLocalKeys.add(event.code);
+  }
   sendInput({
     event: "key_down",
     key: event.key,
+    code: event.code,
+    alt: event.altKey,
+    ctrl: event.ctrlKey,
+    meta: event.metaKey,
+    shift: event.shiftKey,
+    repeat: event.repeat,
   });
 });
 
 document.addEventListener("keyup", (event) => {
-  if (event.target.closest("input, textarea")) {
+  const captured = event.code && heldLocalKeys.has(event.code);
+  if (!captured && !shouldCaptureKey(event)) {
     return;
+  }
+  event.preventDefault();
+  if (event.code) {
+    heldLocalKeys.delete(event.code);
   }
   sendInput({
     event: "key_up",
     key: event.key,
+    code: event.code,
+    alt: event.altKey,
+    ctrl: event.ctrlKey,
+    meta: event.metaKey,
+    shift: event.shiftKey,
   });
 });
+
+window.addEventListener("blur", releaseRemoteInput);
 
 connectSessionSocket();
 loadLatestScreenshot();
