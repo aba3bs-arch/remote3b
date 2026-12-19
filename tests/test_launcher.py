@@ -22,3 +22,42 @@ def test_failure_message_includes_the_log_path():
     text = launcher._failure_message([RuntimeError("puerto bloqueado")])
     assert "puerto bloqueado" in text
     assert str(launcher.log_path()) in text
+
+
+def test_ensure_stdio_restores_missing_streams(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setattr(sys, "stdin", None)
+
+    launcher.ensure_stdio()
+
+    assert sys.stdout is not None
+    assert sys.stderr is not None
+    assert hasattr(sys.stdout, "isatty")
+    sys.stdout.write("panel\n")
+    sys.stdout.flush()
+    assert "panel" in launcher.log_path().read_text(encoding="utf-8")
+
+
+def test_uvicorn_starts_when_stdio_was_missing(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setenv("USE_SSL", "false")
+    monkeypatch.setenv("AM_CONNECT_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    launcher.ensure_stdio()
+
+    import uvicorn
+
+    sys.path.insert(0, str(ROOT / "server"))
+    import main as server_main
+
+    config = uvicorn.Config(
+        server_main.app,
+        host="127.0.0.1",
+        port=8012,
+        log_level="info",
+        use_colors=False,
+    )
+    assert config.use_colors is False

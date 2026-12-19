@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import sys
 import threading
@@ -19,19 +20,48 @@ def runtime_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def log_path() -> Path:
+def log_dir() -> Path:
     base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AM-CONNECT"
     base.mkdir(parents=True, exist_ok=True)
-    return base / "panel.log"
+    return base
+
+
+def log_path() -> Path:
+    return log_dir() / "panel.log"
+
+
+def port_path() -> Path:
+    return log_dir() / "panel.port"
 
 
 def write_log(text: str) -> None:
     try:
-        path = log_path()
-        with path.open("a", encoding="utf-8") as handle:
+        with log_path().open("a", encoding="utf-8") as handle:
             handle.write(text.rstrip() + "\n")
     except OSError:
         return
+
+
+def ensure_stdio() -> None:
+    """Windowed PyInstaller apps set stdout/stderr to None; uvicorn crashes on that."""
+    needs_out = sys.stdout is None or not hasattr(sys.stdout, "isatty")
+    needs_err = sys.stderr is None or not hasattr(sys.stderr, "isatty")
+    needs_in = sys.stdin is None
+    if not (needs_out or needs_err or needs_in):
+        return
+    try:
+        stream = log_path().open("a", encoding="utf-8", buffering=1)
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")
+    if needs_out:
+        sys.stdout = stream
+    if needs_err:
+        sys.stderr = stream
+    if needs_in:
+        try:
+            sys.stdin = open(os.devnull, "r", encoding="utf-8")
+        except OSError:
+            pass
 
 
 def configure_environment() -> tuple[str, int, str]:
@@ -50,6 +80,10 @@ def configure_environment() -> tuple[str, int, str]:
         f"{panel_url},http://localhost:{port}",
     )
     os.environ.setdefault("DEBUG", "false")
+    try:
+        port_path().write_text(str(port), encoding="utf-8")
+    except OSError:
+        pass
     return probe, port, panel_url
 
 
@@ -92,8 +126,23 @@ def wait_for_server(host: str, port: int, timeout: float = 90.0) -> bool:
     return False
 
 
+def stage_bundled_agent(root: Path) -> None:
+    """Keep a copy of the store agent next to the panel executable."""
+    source = root / "AM-CONNECT-Agent.exe"
+    if not source.is_file():
+        return
+    destination = Path(sys.executable).resolve().parent / "AM-CONNECT-Agent.exe"
+    if destination.exists() and destination.stat().st_size == source.stat().st_size:
+        return
+    try:
+        shutil.copy2(source, destination)
+    except OSError:
+        write_log(f"No se pudo copiar el agente a {destination}")
+
+
 def start_server(root: Path, errors: list) -> None:
     try:
+        ensure_stdio()
         sys.path.insert(0, str(root / "server"))
         os.chdir(root)
         import asyncio
@@ -105,6 +154,7 @@ def start_server(root: Path, errors: list) -> None:
             host=os.environ["HOST"],
             port=int(os.environ["PORT"]),
             log_level="info",
+            use_colors=False,
         )
         server = uvicorn.Server(config)
         write_log(f"Abriendo panel en {os.environ['HOST']}:{os.environ['PORT']}")
@@ -116,7 +166,7 @@ def start_server(root: Path, errors: list) -> None:
             asyncio.run(server.serve())
         else:
             asyncio.run(serve())
-    except Exception as exc:
+    except BaseException as exc:
         errors.append(exc)
         write_log(traceback.format_exc())
 
@@ -169,19 +219,47 @@ def _failure_message(errors: list) -> str:
     )
 
 
+def _run_headless(root: Path, host: str, port: int, public_url: str) -> None:
+    errors: list = []
+    thread = threading.Thread(target=start_server, args=(root, errors), daemon=True)
+    thread.start()
+    if wait_for_server(host, port, timeout=90):
+        write_log(f"Panel listo en {public_url}")
+        print(f"AM-CONNECT listo en {public_url}", flush=True)
+        thread.join()
+        return
+    if not errors and thread.is_alive():
+        errors.append(RuntimeError("El panel tardo demasiado en arrancar."))
+    write_log(_failure_message(errors))
+    raise SystemExit(1)
+
+
 def main() -> None:
-    import tkinter as tk
-    from tkinter import messagebox
+    ensure_stdio()
+    headless = "--headless" in sys.argv or "--serve" in sys.argv
 
     try:
         root = runtime_root()
+        stage_bundled_agent(root)
         host, port, public_url = configure_environment()
     except Exception as exc:
         write_log(traceback.format_exc())
+        if headless:
+            raise SystemExit(1) from exc
+        import tkinter as tk
+        from tkinter import messagebox
+
         fail = tk.Tk()
         fail.withdraw()
         messagebox.showerror("AM-CONNECT", _failure_message([exc]))
         return
+
+    if headless:
+        _run_headless(root, host, port, public_url)
+        return
+
+    import tkinter as tk
+    from tkinter import messagebox
 
     errors: list = []
     thread = threading.Thread(target=start_server, args=(root, errors), daemon=True)
@@ -216,4 +294,11 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    import multiprocessing
+
+    multiprocessing.freeze_support()
+    try:
+        main()
+    except Exception:
+        write_log(traceback.format_exc())
+        raise
