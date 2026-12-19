@@ -34,6 +34,59 @@ jobs:
       - name: Build panel executable
         run: python -m PyInstaller --noconfirm packaging/am-connect.spec
 
+      - name: Smoke test executables
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $panel = Start-Process -FilePath "dist\AM-CONNECT.exe" -ArgumentList "--headless" -PassThru
+          $ok = $false
+          $port = 8000
+          foreach ($i in 1..60) {
+            Start-Sleep -Seconds 2
+            $candidates = @()
+            $portFile = Join-Path $env:LOCALAPPDATA "AM-CONNECT\panel.port"
+            if (Test-Path $portFile) {
+              $candidates += [int](Get-Content $portFile -Raw).Trim()
+            }
+            $candidates += 8000..8020
+            foreach ($candidate in ($candidates | Select-Object -Unique)) {
+              try {
+                $health = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$candidate/health"
+                if ($health.StatusCode -eq 200) {
+                  $ok = $true
+                  $port = $candidate
+                  break
+                }
+              } catch {}
+            }
+            if ($ok) { break }
+            if ($panel.HasExited) { break }
+          }
+          if (-not $ok) {
+            Write-Host "panel.log:"
+            Get-Content (Join-Path $env:LOCALAPPDATA "AM-CONNECT\panel.log") -ErrorAction SilentlyContinue
+            throw "AM-CONNECT.exe no abrio el panel"
+          }
+          $download = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/download/agent.exe"
+          if ($download.RawContentLength -lt 1000000) {
+            throw "La descarga del agente desde el panel fallo"
+          }
+          Stop-Process -Id $panel.Id -Force -ErrorAction SilentlyContinue
+          Get-Process AM-CONNECT -ErrorAction SilentlyContinue | Stop-Process -Force
+
+          $agentOut = Join-Path $env:TEMP "am-connect-agent-out.txt"
+          $agentErr = Join-Path $env:TEMP "am-connect-agent-err.txt"
+          $agent = Start-Process -FilePath "dist\AM-CONNECT-Agent.exe" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $agentOut -RedirectStandardError $agentErr
+          Write-Host (Get-Content $agentOut -Raw)
+          Write-Host (Get-Content $agentErr -Raw)
+          if ($agent.ExitCode -eq 0) {
+            throw "El agente debio pedir el instalador de la sucursal"
+          }
+          $agentText = "$(Get-Content $agentOut -Raw) $(Get-Content $agentErr -Raw)"
+          if ($agentText -notmatch "doble clic") {
+            throw "El agente no explico como instalarlo"
+          }
+
       - name: Upload executables
         uses: actions/upload-artifact@v4
         with:

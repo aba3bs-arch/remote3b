@@ -18,6 +18,7 @@ hiddenimports = [
     "pynput",
     "pynput.mouse",
     "pynput.keyboard",
+    "tkinter",
 ]
 
 a = Analysis(
