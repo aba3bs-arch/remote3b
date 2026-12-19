@@ -108,6 +108,51 @@ def test_register_store_computer_and_installer():
     assert b"def resolve_key" in mapper.content
     assert "remote_input.py" in script.text
 
+    setup = client.get(f"/api/devices/{device_id}/host-setup", headers=headers)
+    assert setup.status_code == 404
+    assert "Windows" in setup.json()["message"]
+
+    host = client.get(f"/install/host-config?code={payload['install_code']}")
+    assert host.status_code == 200
+    body = host.json()
+    assert body["device_id"] == device_id
+    assert body["device_token"]
+    assert body["server_url"].startswith("ws")
+
+
+def test_host_setup_package_contains_the_windows_installer(tmp_path, monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    agent = tmp_path / "AM-CONNECT-Agent.exe"
+    agent.write_bytes(b"MZ" + b"\x00" * 32)
+    monkeypatch.setattr(main, "windows_agent_exe", lambda: agent)
+    headers = _auth_headers()
+    created = client.post(
+        "/api/devices/register",
+        params={"device_name": "ACER PC AM", "os": "Windows"},
+        headers=headers,
+    )
+    device_id = created.json()["device_id"]
+    response = client.get(f"/api/devices/{device_id}/host-setup", headers=headers)
+    assert response.status_code == 200, response.text
+    assert "application/zip" in response.headers["content-type"]
+    assert "AM-CONNECT-Host-ACER-PC-AM.zip" in response.headers["content-disposition"]
+    archive = zipfile.ZipFile(io.BytesIO(response.content))
+    assert archive.read("Instalar AM-CONNECT.exe").startswith(b"MZ")
+    config = json.loads(archive.read("host.json"))
+    assert config["device_id"] == device_id
+    assert config["device_token"]
+    assert "LEEME.txt" in archive.namelist()
+
+
+def test_download_rejects_a_linux_binary(monkeypatch):
+    monkeypatch.setattr(main, "windows_agent_exe", lambda: None)
+    response = client.get("/download/agent.exe")
+    assert response.status_code == 404
+    assert "Windows" in response.json()["message"]
+
 
 def test_input_event_is_forwarded(monkeypatch):
     headers = _auth_headers()

@@ -1,0 +1,140 @@
+"""Install the store host the way a RemotePC-style installer does."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+
+HOST_CONFIG_NAME = "host.json"
+INSTALLED_EXE_NAME = "AM-CONNECT-Agent.exe"
+
+
+def install_dir() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AM-CONNECT" / "agent"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def installed_exe() -> Path:
+    return install_dir() / INSTALLED_EXE_NAME
+
+
+def sidecar_config_path(folder: Path) -> Path:
+    return folder / HOST_CONFIG_NAME
+
+
+def load_sidecar_config(folder: Path) -> dict | None:
+    path = sidecar_config_path(folder)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if not data.get("device_token") or not data.get("device_id") or not data.get("server_url"):
+        return None
+    return data
+
+
+def write_agent_env(config: dict, folder: Path | None = None) -> Path:
+    target_dir = folder or install_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    env_path = target_dir / ".env"
+    lines = [
+        f"SERVER_URL={config['server_url']}",
+        f"DEVICE_ID={config['device_id']}",
+        f"DEVICE_TOKEN={config['device_token']}",
+        f"DEVICE_NAME={config.get('device_name') or config['device_id']}",
+        "AM_CONNECT_UPLOAD_DIR=client/downloads",
+        "",
+    ]
+    env_path.write_text("\n".join(lines), encoding="utf-8")
+    return env_path
+
+
+def normalize_panel_url(value: str) -> str:
+    text = (value or "").strip().rstrip("/")
+    if text and "://" not in text:
+        text = "http://" + text
+    return text
+
+
+def fetch_host_config(panel_url: str, install_code: str) -> dict:
+    base = normalize_panel_url(panel_url)
+    code = (install_code or "").strip()
+    if not base or not code:
+        raise ValueError("Escribe la direccion del panel y el codigo de instalacion.")
+    query = urllib.parse.urlencode({"code": code})
+    url = f"{base}/install/host-config?{query}"
+    try:
+        with urllib.request.urlopen(url, timeout=20) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise ValueError("El panel no reconocio ese codigo de instalacion.") from exc
+    except urllib.error.URLError as exc:
+        raise ValueError("No se pudo conectar con el panel. Revisa la direccion.") from exc
+    if not payload.get("device_token"):
+        raise ValueError("El panel no devolvio la configuracion del host.")
+    return payload
+
+
+def copy_installer_exe(source: Path, destination: Path) -> None:
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if source.resolve() == destination.resolve():
+        return
+    shutil.copy2(source, destination)
+
+
+def create_startup_shortcut(target: Path) -> None:
+    if os.name != "nt":
+        return
+    startup = Path(os.environ.get("APPDATA", str(Path.home()))) / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup"
+    startup.mkdir(parents=True, exist_ok=True)
+    shortcut = startup / "AM-CONNECT Host.lnk"
+    script = (
+        "$shell = New-Object -ComObject WScript.Shell; "
+        f"$link = $shell.CreateShortcut('{shortcut}'); "
+        f"$link.TargetPath = '{target}'; "
+        "$link.Arguments = '--run'; "
+        f"$link.WorkingDirectory = '{target.parent}'; "
+        "$link.Description = 'AM-CONNECT Host'; "
+        "$link.Save()"
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def launch_installed_host(target: Path) -> None:
+    subprocess.Popen(
+        [str(target), "--run"],
+        cwd=str(target.parent),
+        close_fds=True,
+    )
+
+
+def install_host(config: dict, source_exe: Path) -> Path:
+    destination = installed_exe()
+    copy_installer_exe(source_exe, destination)
+    write_agent_env(config)
+    create_startup_shortcut(destination)
+    return destination
+
+
+def current_executable() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve()
+    return Path(__file__).resolve()

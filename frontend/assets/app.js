@@ -43,7 +43,10 @@ const newDeviceName = document.querySelector("#newDeviceName");
 const newDeviceOs = document.querySelector("#newDeviceOs");
 const installerCommand = document.querySelector("#installerCommand");
 const accountButton = document.querySelector("#accountButton");
-const downloadAgentButton = document.querySelector("#downloadAgentButton");
+const downloadHostButton = document.querySelector("#downloadHostButton");
+const installCodeLine = document.querySelector("#installCodeLine");
+const installCodeValue = document.querySelector("#installCodeValue");
+let registeredDeviceId = "";
 
 function windowsIconSvg(isOnline) {
   const fill = isOnline ? "#00adef" : "#9aa4ab";
@@ -346,7 +349,11 @@ async function registerStoreComputer() {
     const created = await apiRequest(`/api/devices/register?${params.toString()}`, { method: "POST" });
     const installer = await apiRequest(`/api/devices/${encodeURIComponent(created.device_id)}/installer`);
     installerCommand.value = installer.command;
-    addMessage.textContent = `${name} registrada. En la tienda pega el comando o usa el .exe del agente.`;
+    registeredDeviceId = created.device_id;
+    installCodeValue.textContent = installer.install_code || "";
+    installCodeLine.hidden = !installer.install_code;
+    downloadHostButton.hidden = false;
+    addMessage.textContent = `${name} registrada. Descarga el instalador, extrae la carpeta en la tienda y abre Instalar AM-CONNECT.exe.`;
     await loadDevicesFromApi();
   } catch (error) {
     addMessage.textContent = `No se pudo registrar: ${error.message}`;
@@ -426,13 +433,35 @@ async function loadLogs() {
   }
 }
 
-async function detectAgentDownload() {
-    try {
-      const payload = await apiRequest("/api/downloads");
-      downloadAgentButton.hidden = !payload.agent_exe;
-    } catch (_error) {
-      downloadAgentButton.hidden = true;
+async function downloadHostInstaller() {
+  if (!registeredDeviceId) {
+    addMessage.textContent = "Primero registra la computadora.";
+    return;
+  }
+  addMessage.textContent = "Preparando el instalador...";
+  try {
+    const token = auth.getAccessToken();
+    const response = await fetch(
+      `${API_BASE_URL}/api/devices/${encodeURIComponent(registeredDeviceId)}/host-setup`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+    );
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.message || payload.detail || `HTTP ${response.status}`);
     }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const disposition = response.headers.get("content-disposition") || "";
+    const match = disposition.match(/filename="([^"]+)"/);
+    link.href = url;
+    link.download = match ? match[1] : "AM-CONNECT-Host.zip";
+    link.click();
+    URL.revokeObjectURL(url);
+    addMessage.textContent = "Instalador descargado. Extrae la carpeta en la PC de la tienda y abre Instalar AM-CONNECT.exe.";
+  } catch (error) {
+    addMessage.textContent = `No se pudo descargar el instalador: ${error.message}`;
+  }
 }
 
 searchInput.addEventListener("input", (event) => {
@@ -446,7 +475,9 @@ document.querySelector("#addComputerButton").addEventListener("click", async () 
   }
   addMessage.textContent = "";
   installerCommand.value = "";
-  detectAgentDownload();
+  registeredDeviceId = "";
+  installCodeLine.hidden = true;
+  downloadHostButton.hidden = true;
   addDialog.showModal();
 });
 
@@ -514,10 +545,10 @@ document.querySelector("#copyInstallerButton").addEventListener("click", async (
     return;
   }
   await navigator.clipboard.writeText(installerCommand.value);
-  addMessage.textContent = "Comando copiado. Pegalo en la PC de la tienda.";
+  addMessage.textContent = "Comando copiado. Usalo solo si no puedes abrir el instalador.";
 });
+downloadHostButton.addEventListener("click", downloadHostInstaller);
 
-detectAgentDownload();
 loadConnectInfo();
 loadDevicesFromApi();
 window.setInterval(() => {

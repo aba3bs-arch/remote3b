@@ -149,7 +149,7 @@
     <dialog id="addDialog">
       <form id="addForm" class="dialog-card">
         <h2>Agregar equipo / Descargar</h2>
-        <p class="muted">Nombra la sucursal. En la PC de la tienda pega el comando. Tiene que estar en la misma red que esta computadora.</p>
+        <p class="muted">Nombra la sucursal. Descarga el instalador, copialo a esa PC, extrae la carpeta y abre <strong>Instalar AM-CONNECT.exe</strong>. La tienda tiene que alcanzar esta computadora.</p>
         <label>
           Nombre del equipo
           <input id="newDeviceName" type="text" placeholder="3B7 Del Valle" />
@@ -162,14 +162,15 @@
           </select>
         </label>
         <p id="addMessage" class="muted"></p>
+        <p id="installCodeLine" class="muted" hidden>Codigo de instalacion: <strong id="installCodeValue"></strong></p>
         <label>
-          Comando o instalador
-          <textarea id="installerCommand" rows="5" readonly placeholder="El comando aparecera aqui despues de registrar el equipo."></textarea>
+          Comando de respaldo
+          <textarea id="installerCommand" rows="4" readonly placeholder="El comando aparece despues de registrar el equipo, si no puedes usar el instalador."></textarea>
         </label>
         <div class="dialog-actions">
           <button id="closeAddButton" class="outline-button" type="button">Cerrar</button>
           <button id="copyInstallerButton" class="outline-button" type="button">Copiar comando</button>
-          <a id="downloadAgentButton" class="outline-button" href="/download/agent.exe" hidden>Descargar agente .exe</a>
+          <button id="downloadHostButton" class="primary-action" type="button" hidden>Descargar instalador</button>
           <button id="registerDeviceButton" class="primary-action" type="submit">Registrar y generar</button>
         </div>
       </form>
@@ -181,8 +182,8 @@
         <ol class="help-steps">
           <li>En tu PC, abre <strong>AM-CONNECT.exe</strong>. El panel se abre en el navegador. Si arrancas con Python, entra a <strong>http://127.0.0.1:8000</strong>.</li>
           <li>Crea usuario e inicia sesion. Enter inicia sesion.</li>
-          <li>Pulsa <strong>Agregar equipo / Descargar</strong> y nombra la sucursal.</li>
-          <li>En la tienda pega el comando. Esa PC tiene que ver la direccion que muestra el panel.</li>
+          <li>Pulsa <strong>Agregar equipo / Descargar</strong>, nombra la sucursal y descarga el instalador.</li>
+          <li>En la tienda extrae el zip y abre <strong>Instalar AM-CONNECT.exe</strong>. Esa PC tiene que ver la direccion que muestra el panel.</li>
           <li>Cuando diga Online, pulsa <strong>Connect</strong>.</li>
         </ol>
         <p class="muted">Deja la ventana de AM-CONNECT abierta. Si Windows Firewall pregunta, permite la app en redes privadas. No uses https://localhost si el servidor esta en HTTP.</p>
