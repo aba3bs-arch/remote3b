@@ -110,6 +110,7 @@ Thumbs.db
 .swo
 
 # Project specific
+/packaging/bundled/
 /frontend/build
 /frontend/.env.local
 /server/media/

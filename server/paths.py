@@ -57,7 +57,19 @@ def detect_lan_ip() -> str:
     return ip
 
 
+def agent_search_dirs() -> list[Path]:
+    """Folders that may hold AM-CONNECT-Agent.exe."""
+    folders = [executable_dir(), Path.cwd(), runtime_root(), runtime_root() / "dist"]
+    if sys.argv and sys.argv[0]:
+        folders.insert(1, Path(sys.argv[0]).resolve().parent)
+    unique: list[Path] = []
+    for folder in folders:
+        resolved = folder.resolve()
+        if resolved not in unique:
+            unique.append(resolved)
+    return unique
+
+
 def agent_exe_candidates() -> list[Path]:
     names = ("AM-CONNECT-Agent.exe", "AM-CONNECT-Agent")
-    folders = [executable_dir(), runtime_root() / "dist", runtime_root()]
-    return [folder / name for folder in folders for name in names]
+    return [folder / name for folder in agent_search_dirs() for name in names]

@@ -44,18 +44,65 @@ def write_log(text: str) -> None:
         return
 
 
+def ensure_stdio() -> None:
+    needs_out = sys.stdout is None or not hasattr(sys.stdout, "write")
+    needs_err = sys.stderr is None or not hasattr(sys.stderr, "write")
+    needs_in = sys.stdin is None
+    if not (needs_out or needs_err or needs_in):
+        return
+    try:
+        stream = log_path().open("a", encoding="utf-8", buffering=1)
+    except OSError:
+        stream = open(os.devnull, "w", encoding="utf-8")
+    if needs_out:
+        sys.stdout = stream
+    if needs_err:
+        sys.stderr = stream
+    if needs_in:
+        try:
+            sys.stdin = open(os.devnull, "r", encoding="utf-8")
+        except OSError:
+            pass
+
+
+def _interactive_console() -> bool:
+    try:
+        return bool(
+            sys.stdin is not None
+            and sys.stdout is not None
+            and sys.stdin.isatty()
+            and sys.stdout.isatty()
+        )
+    except Exception:
+        return False
+
+
 def show_error(message: str) -> None:
     write_log(message)
     try:
-        import tkinter as tk
-        from tkinter import messagebox
-
-        root = tk.Tk()
-        root.withdraw()
-        messagebox.showerror("AM-CONNECT Agente", message)
-        root.destroy()
+        print(message, flush=True)
     except Exception:
-        print(message)
+        pass
+    if _interactive_console():
+        try:
+            import tkinter as tk
+            from tkinter import messagebox
+
+            root = tk.Tk()
+            root.withdraw()
+            messagebox.showerror("AM-CONNECT Agente", message)
+            root.destroy()
+        except Exception:
+            pass
+        _pause_if_console()
+
+
+def _pause_if_console() -> None:
+    try:
+        if _interactive_console():
+            input("Pulsa Enter para cerrar...")
+    except Exception:
+        return
 
 
 def load_settings() -> None:
@@ -77,6 +124,7 @@ def load_settings() -> None:
 
 
 def main() -> None:
+    ensure_stdio()
     root = runtime_root()
     sys.path.insert(0, str(root / "client"))
     os.chdir(exe_dir())
@@ -86,6 +134,14 @@ def main() -> None:
         show_error(MISSING_TOKEN_MESSAGE)
         sys.exit(1)
 
+    print("AM-CONNECT agente de sucursal", flush=True)
+    print(f"Servidor: {os.getenv('SERVER_URL', '')}", flush=True)
+    print("No cierres esta ventana.", flush=True)
+    write_log(
+        "Agente iniciado "
+        f"device={os.getenv('DEVICE_ID', '')} server={os.getenv('SERVER_URL', '')}"
+    )
+
     import asyncio
     import agent as agent_module
 
@@ -93,6 +149,9 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    import multiprocessing
+
+    multiprocessing.freeze_support()
     try:
         main()
     except Exception:

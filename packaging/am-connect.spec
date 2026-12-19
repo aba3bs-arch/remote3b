@@ -9,6 +9,10 @@ datas = [
     (str(root / "server"), "server"),
 ]
 
+bundled_agent = root / "packaging" / "bundled" / "AM-CONNECT-Agent.exe"
+if bundled_agent.exists():
+    datas.append((str(bundled_agent), "."))
+
 hiddenimports = [
     "main",
     "security",
