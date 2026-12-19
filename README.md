@@ -15,7 +15,7 @@ En cada tienda, pulsa **Agregar equipo / Descargar** y pega el comando. El insta
 
 1. Arranca el servidor y abre el panel en el navegador.
 2. Crea un usuario e inicia sesion.
-3. Pulsa **Agregar equipo / Descargar** y nombra la sucursal (`3B7 Del Valle`, `3B6 Soli`, etc.).
+3. Pulsa **Agregar equipo / Descargar** y nombra la sucursal (`3B7 Del Valle`, `3B6 Soli`, etc.). Si el panel dice que la sesion expiro, inicia sesion otra vez.
 4. Copia el comando de PowerShell y pegalo en la PC de esa tienda. Eso instala el agente y lo deja iniciar con Windows.
 5. Cuando el equipo diga Online, pulsa **Connect** para ver la pantalla y usar mouse y teclado.
 

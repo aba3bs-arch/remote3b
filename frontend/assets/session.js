@@ -1,5 +1,5 @@
 const params = new URLSearchParams(window.location.search);
-const TOKEN_STORAGE_KEY = "am_connect_api_token";
+const auth = window.AMConnectAuth;
 const API_BASE_URL = (window.AM_CONNECT_CONFIG?.apiBaseUrl || "").replace(/\/$/, "");
 const deviceId = params.get("device");
 const deviceName = params.get("name") || params.get("device") || "Equipo conectado";
@@ -48,12 +48,12 @@ deviceNameLabel.textContent = deviceName;
 remoteTabTitle.textContent = deviceName;
 
 function authHeaders() {
-  const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  const token = auth.getAccessToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
 function sessionSocketUrl() {
-  const token = window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  const token = auth.getAccessToken();
   const apiBase = API_BASE_URL || window.location.origin;
   const wsBase = apiBase.replace(/^http/, "ws");
   return `${wsBase}/ws/session/${encodeURIComponent(deviceId)}?token=${encodeURIComponent(token)}`;
@@ -140,9 +140,15 @@ function showRemoteImage(image, width, height, timestamp) {
   updateControlStatus(`Pantalla en vivo ${width || "?"}x${height || "?"}`);
 }
 
-function connectSessionSocket() {
+async function connectSessionSocket() {
   if (!deviceId) {
     screenStatus.textContent = "Falta el identificador del equipo.";
+    return;
+  }
+  try {
+    await apiRequest("/api/me");
+  } catch (_error) {
+    screenStatus.textContent = "Tu sesion expiro. Vuelve al panel e inicia sesion.";
     return;
   }
   const previous = sessionSocket;
@@ -173,7 +179,7 @@ function connectSessionSocket() {
   });
 }
 
-async function apiRequest(url, options = {}) {
+async function apiRequest(url, options = {}, retried = false) {
   const response = await fetch(`${API_BASE_URL}${url}`, {
     ...options,
     headers: {
@@ -194,7 +200,16 @@ async function apiRequest(url, options = {}) {
 
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.message || payload.detail || `HTTP ${response.status}`);
+    const message = payload.message || payload.detail || `HTTP ${response.status}`;
+    if (!retried && auth.isSessionAuthFailure(response.status, message)) {
+      const refreshed = await auth.refreshAccessToken();
+      if (refreshed) {
+        return apiRequest(url, options, true);
+      }
+      auth.clearSessionTokens();
+      throw auth.sessionExpiredError();
+    }
+    throw new Error(message);
   }
   return payload;
 }

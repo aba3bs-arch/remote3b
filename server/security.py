@@ -7,7 +7,7 @@ Includes JWT, 2FA with TOTP, BCrypt password hashing, and data encryption
 import os
 import json
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Tuple, Dict, Optional
 
 import bcrypt
@@ -205,12 +205,13 @@ class SecurityManager:
         Returns:
             JWT access token
         """
-        expire = datetime.utcnow() + timedelta(minutes=self.access_token_expire)
+        now = datetime.now(timezone.utc)
+        expire = now + timedelta(minutes=self.access_token_expire)
         payload = {
             'sub': user_id,
             'type': 'access',
             'exp': expire,
-            'iat': datetime.utcnow()
+            'iat': now
         }
         return jwt.encode(payload, self.secret_key, algorithm=self.algorithm)
     
@@ -224,12 +225,13 @@ class SecurityManager:
         Returns:
             JWT refresh token
         """
-        expire = datetime.utcnow() + timedelta(days=self.refresh_token_expire)
+        now = datetime.now(timezone.utc)
+        expire = now + timedelta(days=self.refresh_token_expire)
         payload = {
             'sub': user_id,
             'type': 'refresh',
             'exp': expire,
-            'iat': datetime.utcnow(),
+            'iat': now,
             'jti': secrets.token_hex(16)  # JWT ID for revocation
         }
         token = jwt.encode(payload, self.secret_key, algorithm=self.algorithm)
@@ -247,13 +249,14 @@ class SecurityManager:
         Returns:
             JWT device token
         """
-        expire = datetime.utcnow() + timedelta(days=365)  # Long expiration for devices
+        now = datetime.now(timezone.utc)
+        expire = now + timedelta(days=365)  # Long expiration for devices
         payload = {
             'sub': device_id,
             'user_id': user_id,
             'type': 'device',
             'exp': expire,
-            'iat': datetime.utcnow()
+            'iat': now
         }
         return jwt.encode(payload, self.secret_key, algorithm=self.algorithm)
     
@@ -274,7 +277,7 @@ class SecurityManager:
             payload = jwt.decode(token, self.secret_key, algorithms=[self.algorithm])
             return payload
         except jwt.ExpiredSignatureError:
-            raise ValueError("Token has expired")
+            raise ValueError("La sesion expiro. Vuelve a iniciar sesion.")
         except jwt.InvalidTokenError:
             raise ValueError("Invalid token")
     
