@@ -73,3 +73,19 @@ def agent_search_dirs() -> list[Path]:
 def agent_exe_candidates() -> list[Path]:
     names = ("AM-CONNECT-Agent.exe", "AM-CONNECT-Agent")
     return [folder / name for folder in agent_search_dirs() for name in names]
+
+
+def is_windows_executable(path: Path) -> bool:
+    """True when the file is a Windows PE program, not a Linux binary renamed to .exe."""
+    try:
+        with path.open("rb") as handle:
+            return handle.read(2) == b"MZ"
+    except OSError:
+        return False
+
+
+def windows_agent_exe() -> Path | None:
+    for candidate in agent_exe_candidates():
+        if candidate.is_file() and is_windows_executable(candidate):
+            return candidate
+    return None

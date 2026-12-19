@@ -67,9 +67,11 @@ jobs:
             Get-Content (Join-Path $env:LOCALAPPDATA "AM-CONNECT\panel.log") -ErrorAction SilentlyContinue
             throw "AM-CONNECT.exe no abrio el panel"
           }
-          $download = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/download/agent.exe"
-          if ($download.RawContentLength -lt 1000000) {
-            throw "La descarga del agente desde el panel fallo"
+          $agentFile = Join-Path $env:TEMP "am-connect-agent-download.exe"
+          Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$port/download/agent.exe" -OutFile $agentFile
+          $agentBytes = [System.IO.File]::ReadAllBytes($agentFile)
+          if ($agentBytes.Length -lt 1000000 -or $agentBytes[0] -ne 0x4D -or $agentBytes[1] -ne 0x5A) {
+            throw "La descarga del agente no es un programa de Windows"
           }
           $user = "smokeadmin"
           $password = "Secure@12345"
@@ -93,20 +95,25 @@ jobs:
           if (-not $renewed.access_token) {
             throw "No se pudo renovar la sesion"
           }
+          $hostZip = Join-Path $env:TEMP "am-connect-host.zip"
+          Invoke-WebRequest -UseBasicParsing -Headers $headers "http://127.0.0.1:$port/api/devices/$($device.device_id)/host-setup" -OutFile $hostZip
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($hostZip)
+          $names = @($archive.Entries | ForEach-Object { $_.FullName })
+          $archive.Dispose()
+          if ($names -notcontains "Instalar AM-CONNECT.exe" -or $names -notcontains "host.json") {
+            throw "El instalador del host no incluye el programa de la sucursal"
+          }
           Stop-Process -Id $panel.Id -Force -ErrorAction SilentlyContinue
           Get-Process AM-CONNECT -ErrorAction SilentlyContinue | Stop-Process -Force
 
-          $agentOut = Join-Path $env:TEMP "am-connect-agent-out.txt"
-          $agentErr = Join-Path $env:TEMP "am-connect-agent-err.txt"
-          $agent = Start-Process -FilePath "dist\AM-CONNECT-Agent.exe" -Wait -PassThru -NoNewWindow -RedirectStandardOutput $agentOut -RedirectStandardError $agentErr
-          Write-Host (Get-Content $agentOut -Raw)
-          Write-Host (Get-Content $agentErr -Raw)
+          $agent = Start-Process -FilePath "dist\AM-CONNECT-Agent.exe" -ArgumentList "--setup-check" -Wait -PassThru
           if ($agent.ExitCode -eq 0) {
             throw "El agente debio pedir el instalador de la sucursal"
           }
-          $agentText = "$(Get-Content $agentOut -Raw) $(Get-Content $agentErr -Raw)"
-          if ($agentText -notmatch "doble clic") {
-            throw "El agente no explico como instalarlo"
+          $agentLog = Get-Content (Join-Path $env:LOCALAPPDATA "AM-CONNECT\agent.log") -Raw
+          if ($agentLog -notmatch "Instalar AM-CONNECT") {
+            throw "El agente no explico como instalar el host"
           }
 
       - name: Upload executables

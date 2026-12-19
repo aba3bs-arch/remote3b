@@ -8,7 +8,6 @@ import am_connect_agent
 
 
 def test_missing_token_message_tells_the_store_to_use_the_installer():
-    text = am_connect_agent.MISSING_TOKEN_MESSAGE
-    assert "doble clic" in text
-    assert "Agregar equipo" in text
-    assert "PowerShell" in text
+    text = am_connect_agent.SETUP_MESSAGE
+    assert "Instalar AM-CONNECT.exe" in text
+    assert "instalador" in text

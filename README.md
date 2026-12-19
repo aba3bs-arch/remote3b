@@ -9,14 +9,14 @@
 3. Si arrancas con Python, abre **http://127.0.0.1:8000** (HTTP, no HTTPS).
 4. Si Windows Firewall pregunta, permite AM-CONNECT en redes privadas.
 
-En cada tienda, pulsa **Agregar equipo / Descargar** y pega el comando. El instalador apunta a la direccion de esta PC en la red, no a `127.0.0.1` de la tienda. Las sucursales tienen que estar en la misma red, o configura `PUBLIC_URL` con una direccion publica. El panel ya incluye **AM-CONNECT-Agent.exe**, asi que la tienda no necesita Python. No abras el agente con doble clic: usa el comando de PowerShell.
+En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. Copia el zip a la PC de la sucursal, extrae la carpeta y abre **Instalar AM-CONNECT.exe**. El host queda instalado y se inicia con Windows. La sucursal tiene que alcanzar la direccion de esta PC, o configura `PUBLIC_URL` con una direccion publica.
 
 ## Como usarlo en las tiendas
 
 1. Arranca el servidor y abre el panel en el navegador.
 2. Crea un usuario e inicia sesion.
 3. Pulsa **Agregar equipo / Descargar** y nombra la sucursal (`3B7 Del Valle`, `3B6 Soli`, etc.). Si el panel dice que la sesion expiro, inicia sesion otra vez.
-4. Copia el comando de PowerShell y pegalo en la PC de esa tienda. Eso instala el agente y lo deja iniciar con Windows.
+4. Descarga el instalador y, en la PC de esa tienda, extrae el zip y abre **Instalar AM-CONNECT.exe**. El host queda instalado y se inicia con Windows.
 5. Cuando el equipo diga Online, pulsa **Connect** para ver la pantalla y usar mouse y teclado.
 
 Solo instala el agente en equipos de 3B o con permiso explicito del dueno.

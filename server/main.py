@@ -16,21 +16,22 @@ from pathlib import Path
 
 from fastapi import Body, FastAPI, WebSocket, WebSocketDisconnect, HTTPException, Header, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import uvicorn
 from dotenv import load_dotenv
 
 from connection_manager import ConnectionManager
+from host_setup import build_host_setup_zip, safe_package_stem
 from installer import build_windows_installer
 from paths import (
-    agent_exe_candidates,
     agent_search_dirs,
     detect_lan_ip,
     is_loopback_url,
     runtime_root,
     user_data_dir,
+    windows_agent_exe,
 )
 from security import SecurityManager
 from store import AppStore
@@ -720,7 +721,54 @@ async def device_installer(device_id: str, request: Request, authorization: str 
         "command": command,
         "device_token": device_token,
         "ws_url": _ws_base_url(request),
+        "api_url": base_url,
+        "host_setup_url": f"/api/devices/{device_id}/host-setup",
     }
+
+
+def _host_config_payload(request: Request, device_id: str, device: dict) -> dict:
+    device_token = security_manager.create_device_token(device_id, device["user_id"])
+    return {
+        "status": "success",
+        "api_url": _public_base_url(request),
+        "server_url": _ws_base_url(request),
+        "device_id": device_id,
+        "device_token": device_token,
+        "device_name": device.get("device_name") or device_id,
+    }
+
+
+@app.get("/install/host-config")
+async def install_host_config(request: Request, code: str = Query(...)):
+    """Return host settings for a store installer that only has the install code."""
+    record = app_store.install_codes().get(code)
+    if not record:
+        raise HTTPException(status_code=404, detail="Install code not found")
+    device_id = record["device_id"]
+    device = connected_devices.get(device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+    return _host_config_payload(request, device_id, device)
+
+
+@app.get("/api/devices/{device_id}/host-setup")
+async def download_host_setup(device_id: str, request: Request, authorization: str = Header(None)):
+    """Download a RemotePC-style host installer for one registered store computer."""
+    _require_device_access(device_id, authorization)
+    agent_exe = windows_agent_exe()
+    if agent_exe is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No esta el instalador de Windows del host. Usa el zip de AM-CONNECT para Windows.",
+        )
+    device = connected_devices[device_id]
+    package = build_host_setup_zip(agent_exe, _host_config_payload(request, device_id, device))
+    filename = f"{safe_package_stem(device.get('device_name') or device_id)}.zip"
+    return Response(
+        content=package,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @app.get("/install/windows.ps1")
@@ -746,24 +794,23 @@ async def download_windows_installer(request: Request, code: str = Query(...)):
 
 @app.get("/api/downloads")
 async def download_availability():
-    has_agent = any(path.exists() and path.is_file() for path in agent_exe_candidates())
-    return {"status": "success", "agent_exe": has_agent}
+    return {"status": "success", "agent_exe": windows_agent_exe() is not None}
 
 
 @app.get("/download/agent.exe")
 async def download_agent_exe():
     """Serve the packaged Windows agent when it sits next to this app."""
-    for candidate in agent_exe_candidates():
-        if candidate.exists() and candidate.is_file():
-            return FileResponse(
-                candidate,
-                media_type="application/octet-stream",
-                filename="AM-CONNECT-Agent.exe",
-            )
+    agent_exe = windows_agent_exe()
+    if agent_exe is not None:
+        return FileResponse(
+            agent_exe,
+            media_type="application/octet-stream",
+            filename="AM-CONNECT-Agent.exe",
+        )
     searched = ", ".join(str(folder) for folder in agent_search_dirs())
     raise HTTPException(
         status_code=404,
-        detail=f"No esta AM-CONNECT-Agent.exe. Carpetas revisadas: {searched}",
+        detail=f"No esta el agente de Windows. Carpetas revisadas: {searched}",
     )
 
 

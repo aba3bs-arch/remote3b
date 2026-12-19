@@ -18,6 +18,7 @@ hiddenimports = [
     "security",
     "store",
     "installer",
+    "host_setup",
     "paths",
     "connection_manager",
     "models",

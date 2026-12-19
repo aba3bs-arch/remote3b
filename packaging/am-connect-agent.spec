@@ -9,6 +9,7 @@ datas = [
 
 hiddenimports = [
     "agent",
+    "host_install",
     "remote_input",
     "aiohttp",
     "psutil",
@@ -23,7 +24,7 @@ hiddenimports = [
 
 a = Analysis(
     [str(root / "desktop" / "am_connect_agent.py")],
-    pathex=[str(root / "client"), str(root)],
+    pathex=[str(root / "client"), str(root / "desktop"), str(root)],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,
@@ -45,6 +46,6 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=True,
+    console=False,
     disable_windowed_traceback=False,
 )
