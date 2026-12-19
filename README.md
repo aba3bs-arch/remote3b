@@ -4,12 +4,12 @@
 
 ## Como abrir la app
 
-1. En GitHub, abre **Actions → Build Windows executables** y descarga el artefacto `am-connect-windows`.
-2. En tu PC, doble clic en **AM-CONNECT.exe**. Se abre el panel en el navegador. **No cierres esa ventana.**
+1. En GitHub, abre **Actions → Build Windows executables** de la rama o del PR, espera a que termine en verde y descarga el artefacto `am-connect-windows`.
+2. Extrae el zip. En tu PC, doble clic en **AM-CONNECT.exe**. Se abre el panel en el navegador. **No cierres esa ventana.**
 3. Si arrancas con Python, abre **http://127.0.0.1:8000** (HTTP, no HTTPS).
 4. Si Windows Firewall pregunta, permite AM-CONNECT en redes privadas.
 
-En cada tienda, pulsa **Agregar equipo / Descargar** y pega el comando. El instalador apunta a la direccion de esta PC en la red, no a `127.0.0.1` de la tienda. Las sucursales tienen que estar en la misma red, o configura `PUBLIC_URL` con una direccion publica. Si el artefacto incluye **AM-CONNECT-Agent.exe**, la tienda tampoco necesita Python.
+En cada tienda, pulsa **Agregar equipo / Descargar** y pega el comando. El instalador apunta a la direccion de esta PC en la red, no a `127.0.0.1` de la tienda. Las sucursales tienen que estar en la misma red, o configura `PUBLIC_URL` con una direccion publica. El panel ya incluye **AM-CONNECT-Agent.exe**, asi que la tienda no necesita Python. No abras el agente con doble clic: usa el comando de PowerShell.
 
 ## Como usarlo en las tiendas
 
