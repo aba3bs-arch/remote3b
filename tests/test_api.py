@@ -139,6 +139,59 @@ def test_input_event_is_forwarded(monkeypatch):
     assert sent["message"]["ctrl"] is True
 
 
+def test_expired_session_asks_to_login_again():
+    from datetime import datetime, timedelta, timezone
+    import jwt
+
+    expired = jwt.encode(
+        {
+            "sub": "expired-user",
+            "type": "access",
+            "exp": datetime.now(timezone.utc) - timedelta(minutes=1),
+            "iat": datetime.now(timezone.utc) - timedelta(hours=13),
+        },
+        os.environ["SECRET_KEY"],
+        algorithm="HS256",
+    )
+    response = client.post(
+        "/api/devices/register",
+        params={"device_name": "ACER PC AM", "os": "Windows"},
+        headers={"Authorization": f"Bearer {expired}"},
+    )
+    assert response.status_code == 401
+    assert "sesion expiro" in response.json()["message"].lower()
+
+
+def test_refresh_token_registers_store_computer():
+    username = "refreshadmin"
+    password = "Secure@12345"
+    client.post(
+        "/api/auth/register",
+        params={"username": username, "email": "refresh@3b.test", "password": password},
+    )
+    login = client.post(
+        "/api/auth/login",
+        params={"username": username, "password": password},
+    )
+    assert login.status_code == 200, login.text
+    refresh_token = login.json()["refresh_token"]
+    refreshed = client.post("/api/auth/refresh", params={"refresh_token": refresh_token})
+    assert refreshed.status_code == 200, refreshed.text
+    headers = {"Authorization": f"Bearer {refreshed.json()['access_token']}"}
+    created = client.post(
+        "/api/devices/register",
+        params={"device_name": "ACER PC AM", "os": "Windows"},
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    installer = client.get(
+        f"/api/devices/{created.json()['device_id']}/installer",
+        headers=headers,
+    )
+    assert installer.status_code == 200, installer.text
+    assert "Invoke-WebRequest" in installer.json()["command"]
+
+
 def test_offline_screenshot_returns_503():
     headers = _auth_headers()
     created = client.post(

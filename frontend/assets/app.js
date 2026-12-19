@@ -1,5 +1,6 @@
-const TOKEN_STORAGE_KEY = "am_connect_api_token";
+const auth = window.AMConnectAuth;
 const API_BASE_URL = (window.AM_CONNECT_CONFIG?.apiBaseUrl || "").replace(/\/$/, "");
+let sessionPromptShown = false;
 
 const sampleDevices = [
   { device_id: "device_001", device_name: "3B Fusion", os: "Windows", is_online: true, last_accessed: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
@@ -101,8 +102,19 @@ function normalizeApiDevice(device) {
   };
 }
 
-async function apiRequest(url, options = {}) {
-  const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+function promptExpiredSession(message) {
+  auth.clearSessionTokens();
+  state.usingApi = false;
+  state.username = "";
+  authMessage.textContent = message || "Tu sesion expiro. Vuelve a iniciar sesion.";
+  if (!sessionPromptShown) {
+    sessionPromptShown = true;
+    tokenDialog.showModal();
+  }
+}
+
+async function apiRequest(url, options = {}, retried = false) {
+  const token = auth.getAccessToken();
   const headers = { ...(options.headers || {}) };
   if (token) {
     headers.Authorization = `Bearer ${token}`;
@@ -118,7 +130,18 @@ async function apiRequest(url, options = {}) {
   }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new Error(payload.message || payload.detail || `HTTP ${response.status}`);
+    const message = payload.message || payload.detail || `HTTP ${response.status}`;
+    if (!retried && auth.isSessionAuthFailure(response.status, message)) {
+      const refreshed = await auth.refreshAccessToken();
+      if (refreshed) {
+        return apiRequest(url, options, true);
+      }
+      if (token || auth.getRefreshToken()) {
+        promptExpiredSession();
+        throw auth.sessionExpiredError();
+      }
+    }
+    throw new Error(message);
   }
   return payload;
 }
@@ -192,7 +215,7 @@ function openRemoteSession(device) {
 }
 
 async function loadDevicesFromApi() {
-  const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
+  const token = auth.getAccessToken() || auth.getRefreshToken();
   if (!token) {
     state.devices = sampleDevices;
     state.usingApi = false;
@@ -206,6 +229,7 @@ async function loadDevicesFromApi() {
     const payload = await apiRequest("/api/devices");
     state.devices = (payload.devices || []).map(normalizeApiDevice);
     state.usingApi = true;
+    sessionPromptShown = false;
     dataSource.textContent =
       state.devices.length === 0
         ? "Sesion activa. Agrega la primera computadora de tienda."
@@ -217,9 +241,15 @@ async function loadDevicesFromApi() {
       state.username = "";
     }
   } catch (error) {
-    state.devices = sampleDevices;
-    state.usingApi = false;
-    dataSource.textContent = `No se pudo cargar la API (${error.message}). Mostrando ejemplo.`;
+    if (error.sessionExpired) {
+      state.devices = [];
+      state.usingApi = false;
+      dataSource.textContent = "Tu sesion expiro. Vuelve a iniciar sesion.";
+    } else {
+      state.devices = sampleDevices;
+      state.usingApi = false;
+      dataSource.textContent = `No se pudo cargar la API (${error.message}). Mostrando ejemplo.`;
+    }
   }
 
   if (!state.selectedId || !state.devices.some((device) => device.device_id === state.selectedId)) {
@@ -243,11 +273,12 @@ async function loginWithCredentials() {
   authMessage.textContent = "Autenticando...";
   try {
     const payload = await apiRequest(`/api/auth/login?${params.toString()}`, { method: "POST" });
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, payload.access_token);
+    auth.saveSessionTokens(payload.access_token, payload.refresh_token);
     tokenInput.value = payload.access_token;
     passwordInput.value = "";
     totpInput.value = "";
     state.username = payload.user.username;
+    sessionPromptShown = false;
     authMessage.textContent = `Sesion iniciada como ${payload.user.username}.`;
     await loadDevicesFromApi();
     tokenDialog.close();
@@ -275,15 +306,33 @@ async function registerUser() {
 }
 
 function requireAuthForAction() {
-  if (window.localStorage.getItem(TOKEN_STORAGE_KEY)) {
+  if (auth.getAccessToken() || auth.getRefreshToken()) {
     return true;
   }
   tokenDialog.showModal();
   return false;
 }
 
-async function registerStoreComputer() {
+async function ensureSession() {
   if (!requireAuthForAction()) {
+    return false;
+  }
+  try {
+    await apiRequest("/api/me");
+    return true;
+  } catch (error) {
+    authMessage.textContent = error.sessionExpired
+      ? error.message
+      : `No se pudo validar la sesion: ${error.message}`;
+    if (!tokenDialog.open) {
+      tokenDialog.showModal();
+    }
+    return false;
+  }
+}
+
+async function registerStoreComputer() {
+  if (!(await ensureSession())) {
     return;
   }
   const name = newDeviceName.value.trim();
@@ -301,6 +350,9 @@ async function registerStoreComputer() {
     await loadDevicesFromApi();
   } catch (error) {
     addMessage.textContent = `No se pudo registrar: ${error.message}`;
+    if (error.sessionExpired && !tokenDialog.open) {
+      tokenDialog.showModal();
+    }
   }
 }
 
@@ -350,7 +402,7 @@ async function loadConnectInfo() {
 async function loadLogs() {
   const summary = document.querySelector("#logsSummary");
   const list = document.querySelector("#logsList");
-  if (!window.localStorage.getItem(TOKEN_STORAGE_KEY)) {
+  if (!auth.getAccessToken() && !auth.getRefreshToken()) {
     summary.textContent = "Inicia sesion para ver la actividad de tus tiendas.";
     list.innerHTML = "";
     return;
@@ -388,8 +440,8 @@ searchInput.addEventListener("input", (event) => {
   render();
 });
 
-document.querySelector("#addComputerButton").addEventListener("click", () => {
-  if (!requireAuthForAction()) {
+document.querySelector("#addComputerButton").addEventListener("click", async () => {
+  if (!(await ensureSession())) {
     return;
   }
   addMessage.textContent = "";
@@ -421,7 +473,7 @@ document.querySelectorAll("[data-view]").forEach((item) => {
     }
     event.preventDefault();
     if (view === "account") {
-      tokenInput.value = window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+      tokenInput.value = auth.getAccessToken();
       tokenDialog.showModal();
       return;
     }
@@ -433,21 +485,21 @@ document.querySelectorAll("[data-view]").forEach((item) => {
 });
 
 tokenButton.addEventListener("click", () => {
-  tokenInput.value = window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  tokenInput.value = auth.getAccessToken();
   tokenDialog.showModal();
 });
 accountButton.addEventListener("click", () => {
-  tokenInput.value = window.localStorage.getItem(TOKEN_STORAGE_KEY) || "";
+  tokenInput.value = auth.getAccessToken();
   tokenDialog.showModal();
 });
 registerButton.addEventListener("click", registerUser);
 saveTokenButton.addEventListener("click", () => {
   const token = tokenInput.value.trim();
+  auth.clearSessionTokens();
   if (token) {
-    window.localStorage.setItem(TOKEN_STORAGE_KEY, token);
-  } else {
-    window.localStorage.removeItem(TOKEN_STORAGE_KEY);
+    auth.saveSessionTokens(token);
   }
+  sessionPromptShown = false;
   tokenDialog.close();
   loadDevicesFromApi();
 });

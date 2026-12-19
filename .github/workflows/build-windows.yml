@@ -71,6 +71,28 @@ jobs:
           if ($download.RawContentLength -lt 1000000) {
             throw "La descarga del agente desde el panel fallo"
           }
+          $user = "smokeadmin"
+          $password = "Secure@12345"
+          try {
+            Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/auth/register?username=$user&email=smoke@3b.test&password=$password" | Out-Null
+          } catch {}
+          $login = Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/auth/login?username=$user&password=$password"
+          if (-not $login.access_token -or -not $login.refresh_token) {
+            throw "El inicio de sesion no devolvio los tokens"
+          }
+          $headers = @{ Authorization = "Bearer $($login.access_token)" }
+          $device = Invoke-RestMethod -Method Post -Headers $headers "http://127.0.0.1:$port/api/devices/register?device_name=ACER%20PC%20AM&os=Windows"
+          if (-not $device.device_id) {
+            throw "No se pudo registrar el equipo de tienda"
+          }
+          $installer = Invoke-RestMethod -Headers $headers "http://127.0.0.1:$port/api/devices/$($device.device_id)/installer"
+          if ($installer.command -notmatch "Invoke-WebRequest") {
+            throw "El panel no genero el comando de instalacion"
+          }
+          $renewed = Invoke-RestMethod -Method Post "http://127.0.0.1:$port/api/auth/refresh?refresh_token=$($login.refresh_token)"
+          if (-not $renewed.access_token) {
+            throw "No se pudo renovar la sesion"
+          }
           Stop-Process -Id $panel.Id -Force -ErrorAction SilentlyContinue
           Get-Process AM-CONNECT -ErrorAction SilentlyContinue | Stop-Process -Force
 
