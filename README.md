@@ -9,7 +9,7 @@
 3. Si arrancas con Python, abre **http://127.0.0.1:8000** (HTTP, no HTTPS).
 4. Si Windows Firewall pregunta, permite AM-CONNECT en redes privadas.
 
-En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. Copia **Instalar AM-CONNECT.exe** a la PC de la sucursal y abrelo. El instalador ya trae la conexion a este panel. El host queda instalado y se inicia con Windows. La sucursal tiene que alcanzar la direccion de esta PC, o configura `PUBLIC_URL` con una direccion publica.
+En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. Copia **Instalar AM-CONNECT.exe** a la PC de la sucursal y abrelo. El instalador ya trae la conexion a este panel. El host queda instalado y se inicia con Windows. AM-CONNECT abre una direccion publica para que puedas entrar desde cualquier red o pais, y para que la tienda se conecte aunque no este en esta misma red. Deja la ventana de AM-CONNECT abierta. Si reinicias el panel, la direccion publica puede cambiar: descarga otra vez el instalador.
 
 ## Como usarlo en las tiendas
 

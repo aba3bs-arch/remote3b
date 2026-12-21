@@ -146,7 +146,10 @@ class RemoteAgent:
                 logger.info(f"Connecting to {ws_url}")
                 write_connection_status(f"Conectando a {base}")
                 try:
-                    self.websocket = await asyncio.wait_for(self._session.ws_connect(ws_url), timeout=12)
+                    self.websocket = await asyncio.wait_for(
+                        self._session.ws_connect(ws_url, heartbeat=20),
+                        timeout=12,
+                    )
                     self.server_url = base
                     self.connected = True
                     self.reconnect_attempts = 0
@@ -216,6 +219,7 @@ class RemoteAgent:
                         self.connected = False
                         break
 
+                self.connected = False
                 self._cancel_background_tasks()
             
             except Exception as e:
@@ -492,6 +496,8 @@ class RemoteAgent:
         except Exception as e:
             logger.error(f"Error sending message: {e}")
             self.connected = False
+            if self.websocket and not self.websocket.closed:
+                await self.websocket.close()
     
     async def send_system_info(self) -> None:
         """

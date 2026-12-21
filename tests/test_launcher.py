@@ -18,6 +18,11 @@ def test_bindable_port_skips_a_port_windows_will_not_allow():
     assert launcher._can_bind(chosen)
 
 
+def test_headless_panel_does_not_open_a_public_tunnel(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["AM-CONNECT", "--headless"])
+    assert launcher.open_remote_access(8000) == ""
+
+
 def test_failure_message_includes_the_log_path():
     text = launcher._failure_message([RuntimeError("puerto bloqueado")])
     assert "puerto bloqueado" in text

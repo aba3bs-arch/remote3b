@@ -61,6 +61,7 @@ app.add_middleware(
         'ALLOWED_ORIGINS',
         'http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000'
     ).split(','),
+    allow_origin_regex=r"https://([a-z0-9-]+\.)*trycloudflare\.com|http://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     expose_headers=["*"],
@@ -214,18 +215,20 @@ def _store_ws_urls(request: Optional[Request] = None) -> list[str]:
     public = _public_base_url(request)
     port = _url_port(public)
     scheme_ws = "wss" if public.startswith("https://") else "ws"
-    if scheme_ws == "ws":
-        for ip in list_lan_ips():
-            add(f"ws://{ip}:{port}/ws")
-        try:
-            import socket
+    # Keep local addresses as fallback when the public tunnel is down
+    # and the store is on the same network.
+    lan_port = os.getenv("PORT", port or "8000")
+    for ip in list_lan_ips():
+        add(f"ws://{ip}:{lan_port}/ws")
+    try:
+        import socket
 
-            hostname = socket.gethostname().strip()
-        except OSError:
-            hostname = ""
-        if hostname and hostname.lower() not in {"localhost"}:
-            add(f"ws://{hostname}:{port}/ws")
-        add(f"ws://127.0.0.1:{port}/ws")
+        hostname = socket.gethostname().strip()
+    except OSError:
+        hostname = ""
+    if hostname and hostname.lower() not in {"localhost"}:
+        add(f"ws://{hostname}:{lan_port}/ws")
+    add(f"ws://127.0.0.1:{lan_port}/ws")
     return urls
 
 
@@ -291,13 +294,21 @@ async def connect_info(request: Request):
     if request is not None and not is_loopback_url(str(request.base_url)):
         panel_url = str(request.base_url).rstrip("/")
     firewall = _firewall_status()
+    public_url = (os.getenv("PUBLIC_URL") or "").rstrip("/")
+    if (not public_url or is_loopback_url(public_url)) and request is not None:
+        incoming = str(request.base_url).rstrip("/")
+        if incoming.startswith("https://") and not is_loopback_url(incoming):
+            public_url = incoming
+    remote_ready = bool(public_url) and not is_loopback_url(public_url) and public_url.startswith("https://")
     return {
         "status": "success",
         "panel_url": panel_url,
         "store_url": store_url,
+        "public_url": public_url if remote_ready else "",
         "ws_url": _ws_base_url(request),
         "ws_urls": _store_ws_urls(request),
-        "same_network": is_loopback_url(os.getenv("PUBLIC_URL") or "http://127.0.0.1"),
+        "same_network": not remote_ready,
+        "remote_ready": remote_ready,
         "firewall_allowed": firewall["allowed"],
         "firewall_detail": firewall["detail"],
     }

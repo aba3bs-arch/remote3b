@@ -47,6 +47,33 @@ def test_connect_info():
     assert body["ws_url"].startswith("ws")
 
 
+def test_public_url_is_used_for_stores_on_any_network(monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "https://panel.example.trycloudflare.com")
+    monkeypatch.setenv("PORT", "8000")
+    monkeypatch.setattr(main, "list_lan_ips", lambda: ["10.4.4.8"])
+    assert main._public_base_url(None) == "https://panel.example.trycloudflare.com"
+    assert main._ws_base_url(None) == "wss://panel.example.trycloudflare.com/ws"
+    urls = main._store_ws_urls(None)
+    assert urls[0] == "wss://panel.example.trycloudflare.com/ws"
+    assert "ws://10.4.4.8:8000/ws" in urls
+    info = client.get("/api/connect-info")
+    assert info.status_code == 200
+    body = info.json()
+    assert body["remote_ready"] is True
+    assert body["public_url"] == "https://panel.example.trycloudflare.com"
+    assert body["ws_url"] == "wss://panel.example.trycloudflare.com/ws"
+
+
+def test_connect_info_marks_a_public_https_request_as_remote(monkeypatch):
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    public_client = TestClient(main.app, base_url="https://tiendas.example.trycloudflare.com")
+    response = public_client.get("/api/connect-info")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["remote_ready"] is True
+    assert body["public_url"] == "https://tiendas.example.trycloudflare.com"
+
+
 def test_health():
     response = client.get("/health")
     assert response.status_code == 200
@@ -127,6 +154,7 @@ def test_host_setup_package_contains_the_windows_installer(tmp_path, monkeypatch
 
     agent = tmp_path / "AM-CONNECT-Agent.exe"
     agent.write_bytes(b"MZ" + b"\x00" * 32)
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
     monkeypatch.setattr(main, "windows_agent_exe", lambda: agent)
     monkeypatch.setattr(main, "detect_lan_ip", lambda: "10.4.4.8")
     monkeypatch.setattr(main, "list_lan_ips", lambda: ["10.4.4.8"])
@@ -148,6 +176,30 @@ def test_host_setup_package_contains_the_windows_installer(tmp_path, monkeypatch
     assert config["server_url"].startswith("ws://")
     assert "127.0.0.1" not in config["server_url"]
     assert any(url.startswith("ws://10.4.4.8:") for url in config["server_urls"])
+
+
+def test_host_setup_uses_the_public_address(tmp_path, monkeypatch):
+    from host_setup import read_embedded_host_config
+
+    agent = tmp_path / "AM-CONNECT-Agent.exe"
+    agent.write_bytes(b"MZ" + b"\x00" * 32)
+    monkeypatch.setenv("PUBLIC_URL", "https://tiendas.example.trycloudflare.com")
+    monkeypatch.setenv("PORT", "8000")
+    monkeypatch.setattr(main, "windows_agent_exe", lambda: agent)
+    monkeypatch.setattr(main, "list_lan_ips", lambda: ["10.4.4.8"])
+    headers = _auth_headers()
+    created = client.post(
+        "/api/devices/register",
+        params={"device_name": "ACER PC AM", "os": "Windows"},
+        headers=headers,
+    )
+    device_id = created.json()["device_id"]
+    response = client.get(f"/api/devices/{device_id}/host-setup", headers=headers)
+    assert response.status_code == 200, response.text
+    config = read_embedded_host_config(response.content)
+    assert config["server_url"] == "wss://tiendas.example.trycloudflare.com/ws"
+    assert config["server_urls"][0] == "wss://tiendas.example.trycloudflare.com/ws"
+    assert "ws://10.4.4.8:8000/ws" in config["server_urls"]
 
 
 def test_download_rejects_a_linux_binary(monkeypatch):

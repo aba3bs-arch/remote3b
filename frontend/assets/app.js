@@ -206,10 +206,6 @@ function openRemoteSession(device) {
     window.alert("El equipo esta Offline. Instala AM-CONNECT-Agent.exe en esa PC de tienda.");
     return;
   }
-  const hasConsent = window.confirm(`Confirma que tienes autorizacion para Connect en ${device.device_name}.`);
-  if (!hasConsent) {
-    return;
-  }
   if (state.usingApi) {
     apiRequest(`/api/devices/${encodeURIComponent(device.device_id)}/access`, { method: "POST" }).catch(() => {});
   }
@@ -400,6 +396,10 @@ async function loadConnectInfo() {
   const storeAddress = document.querySelector("#storeAddress");
   try {
     const info = await apiRequest("/api/connect-info");
+    if (info.remote_ready && info.public_url) {
+      storeAddress.textContent = `Desde cualquier red o pais abre ${info.public_url}. Las tiendas se conectan ahi aunque nadie este frente a la PC. Deja AM-CONNECT abierto.`;
+      return;
+    }
     const firewall = info.firewall_allowed === false
       ? " Windows Firewall todavia no permite esa conexion."
       : "";
