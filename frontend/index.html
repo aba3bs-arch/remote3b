@@ -79,7 +79,7 @@
           <h1>Acceso atendido</h1>
         </section>
         <article class="info-card">
-          <p>Para las tiendas usa Always-ON: instalas el agente una vez y puedes entrar aunque no haya nadie frente a la PC.</p>
+          <p>Para las tiendas usa Always-ON: instalas el agente una vez y Connect entra aunque no haya nadie frente a la PC y aunque estes en otra red o en otro pais.</p>
           <button id="attendedBackButton" class="primary-action" type="button">Volver a Computadoras</button>
         </article>
       </main>
@@ -180,13 +180,13 @@
       <form method="dialog" class="dialog-card">
         <h2>Como abrir AM-CONNECT</h2>
         <ol class="help-steps">
-          <li>En tu PC, abre <strong>AM-CONNECT.exe</strong>. El panel se abre en el navegador. Si arrancas con Python, entra a <strong>http://127.0.0.1:8000</strong>.</li>
+          <li>En tu PC, abre <strong>AM-CONNECT.exe</strong> y deja la ventana abierta. El panel muestra la direccion para entrar desde cualquier red o pais.</li>
           <li>Crea usuario e inicia sesion. Enter inicia sesion.</li>
           <li>Pulsa <strong>Agregar equipo / Descargar</strong>, nombra la sucursal y descarga el instalador.</li>
-          <li>Copia <strong>Instalar AM-CONNECT.exe</strong> a la otra PC y abrelo. El instalador ya sabe como conectarse a este panel.</li>
-          <li>Cuando diga Online, pulsa <strong>Connect</strong>.</li>
+          <li>Copia <strong>Instalar AM-CONNECT.exe</strong> a la otra PC y abrelo. El instalador ya sabe como conectarse a este panel, aunque la tienda este en otra red.</li>
+          <li>Cuando diga Online, pulsa <strong>Connect</strong>. Nadie en la tienda tiene que aceptar.</li>
         </ol>
-        <p class="muted">Deja la ventana de AM-CONNECT abierta. Si Windows Firewall pregunta, permite la app en redes privadas. No uses https://localhost si el servidor esta en HTTP.</p>
+        <p class="muted">Deja la ventana de AM-CONNECT abierta en la PC del panel. Si reinicias esa PC, la direccion publica puede cambiar: descarga otra vez el instalador.</p>
         <div class="dialog-actions">
           <button value="cancel" class="primary-action" type="submit">Entendido</button>
         </div>

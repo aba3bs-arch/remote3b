@@ -162,6 +162,8 @@ def start_server(root: Path, errors: list) -> None:
             port=int(os.environ["PORT"]),
             log_level="info",
             use_colors=False,
+            proxy_headers=True,
+            forwarded_allow_ips="*",
         )
         server = uvicorn.Server(config)
         write_log(f"Abriendo panel en {os.environ['HOST']}:{os.environ['PORT']}")
@@ -178,34 +180,67 @@ def start_server(root: Path, errors: list) -> None:
         write_log(traceback.format_exc())
 
 
-def show_window(public_url: str, store_url: str) -> None:
+def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
     import tkinter as tk
 
     window = tk.Tk()
     window.title("AM-CONNECT")
-    window.geometry("520x250")
+    window.geometry("560x300")
     window.resizable(False, False)
+    remote_line = (
+        f"Desde cualquier red o pais abre: {remote_url}\n"
+        if remote_url
+        else "El acceso desde otra red no quedo abierto. Las tiendas de esta red si pueden conectar.\n"
+    )
     tk.Label(window, text="AM-CONNECT esta abierto", font=("Segoe UI", 16, "bold")).pack(pady=(18, 8))
     tk.Label(
         window,
         text=(
-            f"Panel: {public_url}\n"
+            f"Panel en esta PC: {panel_url}\n"
+            f"{remote_line}"
             f"Las tiendas se conectan a: {store_url}\n"
-            "Descarga el instalador desde el panel y abrelo en la otra PC.\n"
-            "Deja esta ventana abierta. Si Windows pregunta, permite AM-CONNECT."
+            "Nadie en la otra PC tiene que aceptar. Connect entra directo.\n"
+            "Deja esta ventana abierta."
         ),
         justify="center",
-        wraplength=480,
+        wraplength=520,
     ).pack(pady=6)
     tk.Button(
         window,
         text="Abrir panel",
-        command=lambda: webbrowser.open(public_url),
+        command=lambda: webbrowser.open(remote_url or panel_url),
         width=18,
         height=2,
     ).pack(pady=12)
-    window.protocol("WM_DELETE_WINDOW", window.destroy)
+    def close_panel() -> None:
+        try:
+            from public_tunnel import stop_public_tunnel
+
+            stop_public_tunnel()
+        except Exception:
+            pass
+        window.destroy()
+
+    window.protocol("WM_DELETE_WINDOW", close_panel)
     window.mainloop()
+
+
+def open_remote_access(port: int) -> str:
+    if "--headless" in sys.argv or "--serve" in sys.argv or os.getenv("AM_CONNECT_NO_TUNNEL") == "1":
+        return ""
+    configured = os.environ.get("PUBLIC_URL", "")
+    if configured and not _loopback(configured):
+        return configured.rstrip("/")
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from public_tunnel import start_public_tunnel
+
+        public_url = start_public_tunnel(port)
+        write_log(f"Acceso publico: {public_url}")
+        return public_url
+    except Exception as exc:
+        write_log(f"No se pudo abrir el acceso publico: {exc}")
+        return ""
 
 
 def _store_url(root: Path, port: int) -> str:
@@ -283,9 +318,30 @@ def main() -> None:
     deadline = time.time() + 90
     while time.time() < deadline:
         if _port_open(host, port):
+            for child in splash.winfo_children():
+                child.destroy()
+            tk.Label(
+                splash,
+                text="Abriendo acceso desde cualquier red...",
+                font=("Segoe UI", 12),
+                wraplength=320,
+            ).pack(pady=28)
+            splash.update()
+            remote_box = {"url": ""}
+
+            def open_tunnel() -> None:
+                remote_box["url"] = open_remote_access(port)
+
+            tunnel_thread = threading.Thread(target=open_tunnel, daemon=True)
+            tunnel_thread.start()
+            while tunnel_thread.is_alive():
+                splash.update()
+                time.sleep(0.2)
             splash.destroy()
+            remote_url = remote_box["url"]
+            store_url = remote_url or _store_url(root, port)
             webbrowser.open(public_url)
-            show_window(public_url, _store_url(root, port))
+            show_window(public_url, store_url, remote_url)
             return
         if errors or not thread.is_alive():
             break

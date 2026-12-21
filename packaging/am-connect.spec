@@ -13,6 +13,10 @@ bundled_agent = root / "packaging" / "bundled" / "AM-CONNECT-Agent.exe"
 if bundled_agent.exists():
     datas.append((str(bundled_agent), "."))
 
+bundled_tunnel = root / "packaging" / "bundled" / "cloudflared.exe"
+if bundled_tunnel.exists():
+    datas.append((str(bundled_tunnel), "."))
+
 hiddenimports = [
     "main",
     "security",
@@ -20,6 +24,7 @@ hiddenimports = [
     "installer",
     "host_setup",
     "windows_firewall",
+    "public_tunnel",
     "paths",
     "connection_manager",
     "models",

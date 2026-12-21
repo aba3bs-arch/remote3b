@@ -31,6 +31,14 @@ jobs:
           mkdir packaging\bundled
           copy /Y dist\AM-CONNECT-Agent.exe packaging\bundled\AM-CONNECT-Agent.exe
 
+      - name: Download public tunnel helper
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -UseBasicParsing "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe" -OutFile packaging\bundled\cloudflared.exe
+          if ((Get-Item packaging\bundled\cloudflared.exe).Length -lt 1000000) {
+            throw "No se pudo descargar cloudflared"
+          }
+
       - name: Build panel executable
         run: python -m PyInstaller --noconfirm packaging/am-connect.spec
 
@@ -155,3 +163,4 @@ jobs:
           path: |
             dist/AM-CONNECT.exe
             dist/AM-CONNECT-Agent.exe
+            packaging/bundled/cloudflared.exe
