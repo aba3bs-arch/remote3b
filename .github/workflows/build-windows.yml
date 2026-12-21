@@ -106,18 +106,11 @@ jobs:
           if ($setupCheck.ExitCode -eq 0) {
             throw "El instalador generado dejo de abrir despues de agregar la configuracion"
           }
-          python -c @"
-from pathlib import Path
-import json, os, sys
-sys.path.insert(0, r'server')
-from host_setup import read_embedded_host_config
-config = read_embedded_host_config(Path(os.environ['TEMP']) / 'Instalar-AM-CONNECT.exe')
-if not config or config.get('device_id') != '$($device.device_id)':
-    raise SystemExit('El instalador no trae la conexion de esta sucursal')
-if '127.0.0.1' in config.get('server_url', ''):
-    raise SystemExit('El instalador apunta a esta misma PC en vez de a la red')
-Path(os.environ['TEMP'], 'am-connect-host.json').write_text(json.dumps(config), encoding='utf-8')
-"@
+          $env:AM_CONNECT_DEVICE_ID = $device.device_id
+          python scripts/ci_read_host_config.py
+          if ($LASTEXITCODE -ne 0) {
+            throw "No se pudo leer la conexion del instalador generado"
+          }
           $hostConfig = Get-Content (Join-Path $env:TEMP "am-connect-host.json") -Raw | ConvertFrom-Json
           $env:SERVER_URL = $hostConfig.server_url
           $env:SERVER_URLS = $hostConfig.server_url
