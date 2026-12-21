@@ -61,7 +61,7 @@ app.add_middleware(
         'ALLOWED_ORIGINS',
         'http://localhost:8000,http://127.0.0.1:8000,http://localhost:3000'
     ).split(','),
-    allow_origin_regex=r"https://([a-z0-9-]+\.)*trycloudflare\.com|http://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?",
+    allow_origin_regex=r"https://([a-z0-9-]+\.)*(trycloudflare\.com|lhr\.life|localhost\.run)|http://(localhost|127\.0\.0\.1|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3})(:\d+)?",
     allow_credentials=True,
     allow_methods=["*"],
     expose_headers=["*"],

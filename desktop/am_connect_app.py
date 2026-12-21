@@ -133,18 +133,24 @@ def wait_for_server(host: str, port: int, timeout: float = 90.0) -> bool:
     return False
 
 
-def stage_bundled_agent(root: Path) -> None:
-    """Keep a copy of the store agent next to the panel executable."""
-    source = root / "AM-CONNECT-Agent.exe"
+def stage_bundled_file(root: Path, name: str) -> None:
+    """Keep a bundled helper next to the panel executable."""
+    source = root / name
     if not source.is_file():
         return
-    destination = Path(sys.executable).resolve().parent / "AM-CONNECT-Agent.exe"
+    destination = Path(sys.executable).resolve().parent / name
     if destination.exists() and destination.stat().st_size == source.stat().st_size:
         return
     try:
         shutil.copy2(source, destination)
     except OSError:
-        write_log(f"No se pudo copiar el agente a {destination}")
+        write_log(f"No se pudo copiar {name} a {destination}")
+
+
+def stage_bundled_agent(root: Path) -> None:
+    """Keep a copy of the store agent next to the panel executable."""
+    stage_bundled_file(root, "AM-CONNECT-Agent.exe")
+    stage_bundled_file(root, "cloudflared.exe")
 
 
 def start_server(root: Path, errors: list) -> None:
@@ -185,33 +191,79 @@ def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
 
     window = tk.Tk()
     window.title("AM-CONNECT")
-    window.geometry("560x300")
+    window.geometry("580x340")
     window.resizable(False, False)
-    remote_line = (
-        f"Desde cualquier red o pais abre: {remote_url}\n"
-        if remote_url
-        else "El acceso desde otra red no quedo abierto. Las tiendas de esta red si pueden conectar.\n"
-    )
+    state = {"remote_url": remote_url, "store_url": store_url}
+    status = tk.Label(window, text="", justify="center", wraplength=520)
     tk.Label(window, text="AM-CONNECT esta abierto", font=("Segoe UI", 16, "bold")).pack(pady=(18, 8))
-    tk.Label(
-        window,
-        text=(
-            f"Panel en esta PC: {panel_url}\n"
-            f"{remote_line}"
-            f"Las tiendas se conectan a: {store_url}\n"
-            "Nadie en la otra PC tiene que aceptar. Connect entra directo.\n"
-            "Deja esta ventana abierta."
-        ),
-        justify="center",
-        wraplength=520,
-    ).pack(pady=6)
+    status.pack(pady=6)
+
+    def render_status() -> None:
+        remote = state["remote_url"]
+        remote_line = (
+            f"Desde cualquier red o pais abre: {remote}\n"
+            if remote
+            else "El acceso desde otra red no quedo abierto. Las tiendas de esta red si pueden conectar.\n"
+        )
+        status.config(
+            text=(
+                f"Panel en esta PC: {panel_url}\n"
+                f"{remote_line}"
+                f"Las tiendas se conectan a: {state['store_url']}\n"
+                "Nadie en la otra PC tiene que aceptar. Connect entra directo.\n"
+                "Deja esta ventana abierta."
+            )
+        )
+
+    def copy_remote_url() -> None:
+        remote = state["remote_url"]
+        if not remote:
+            return
+        window.clipboard_clear()
+        window.clipboard_append(remote)
+        window.update()
+
+    def watch_remote_url() -> None:
+        def check() -> None:
+            try:
+                from public_tunnel import ensure_public_tunnel
+
+                port = int(os.environ.get("PORT", "8000"))
+                fresh = ensure_public_tunnel(port)
+            except Exception as exc:
+                write_log(f"El acceso publico se interrumpio: {exc}")
+                fresh = ""
+
+            def apply() -> None:
+                if fresh and fresh != state["remote_url"]:
+                    state["remote_url"] = fresh
+                    state["store_url"] = fresh
+                    write_log(f"Acceso publico actualizado: {fresh}")
+                    render_status()
+                window.after(20000, watch_remote_url)
+
+            window.after(0, apply)
+
+        threading.Thread(target=check, daemon=True).start()
+
+    render_status()
+    buttons = tk.Frame(window)
+    buttons.pack(pady=12)
     tk.Button(
-        window,
+        buttons,
         text="Abrir panel",
-        command=lambda: webbrowser.open(remote_url or panel_url),
-        width=18,
+        command=lambda: webbrowser.open(state["remote_url"] or panel_url),
+        width=16,
         height=2,
-    ).pack(pady=12)
+    ).pack(side="left", padx=6)
+    tk.Button(
+        buttons,
+        text="Copiar direccion",
+        command=copy_remote_url,
+        width=16,
+        height=2,
+    ).pack(side="left", padx=6)
+    window.after(20000, watch_remote_url)
     def close_panel() -> None:
         try:
             from public_tunnel import stop_public_tunnel
