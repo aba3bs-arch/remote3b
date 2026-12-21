@@ -392,13 +392,24 @@ function showView(name) {
   });
 }
 
+let publicPanelUrl = "";
+
 async function loadConnectInfo() {
   const storeAddress = document.querySelector("#storeAddress");
+  const copyPublicUrlButton = document.querySelector("#copyPublicUrlButton");
   try {
     const info = await apiRequest("/api/connect-info");
     if (info.remote_ready && info.public_url) {
+      publicPanelUrl = info.public_url;
       storeAddress.textContent = `Desde cualquier red o pais abre ${info.public_url}. Las tiendas se conectan ahi aunque nadie este frente a la PC. Deja AM-CONNECT abierto.`;
+      if (copyPublicUrlButton) {
+        copyPublicUrlButton.hidden = false;
+      }
       return;
+    }
+    publicPanelUrl = "";
+    if (copyPublicUrlButton) {
+      copyPublicUrlButton.hidden = true;
     }
     const firewall = info.firewall_allowed === false
       ? " Windows Firewall todavia no permite esa conexion."
@@ -561,9 +572,18 @@ document.querySelector("#copyInstallerButton").addEventListener("click", async (
 });
 downloadHostButton.addEventListener("click", downloadHostInstaller);
 
+document.querySelector("#copyPublicUrlButton")?.addEventListener("click", async () => {
+  if (!publicPanelUrl) {
+    return;
+  }
+  await navigator.clipboard.writeText(publicPanelUrl);
+  document.querySelector("#storeAddress").textContent = `Direccion copiada: ${publicPanelUrl}`;
+});
+
 loadConnectInfo();
 loadDevicesFromApi();
 window.setInterval(() => {
+  loadConnectInfo();
   if (state.usingApi) {
     loadDevicesFromApi();
   }
