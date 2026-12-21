@@ -68,6 +68,13 @@ def configure_environment() -> tuple[str, int, str]:
     start = int(os.getenv("PORT", "8000"))
     probe = "127.0.0.1"
     port = _find_bindable_port(start)
+    try:
+        from windows_firewall import ensure_panel_firewall
+
+        firewall = ensure_panel_firewall(port)
+        write_log(firewall.get("detail") or "")
+    except Exception as exc:
+        write_log(f"No se pudo revisar el firewall: {exc}")
     panel_url = f"http://127.0.0.1:{port}"
     os.environ["USE_SSL"] = "false"
     os.environ["HOST"] = "0.0.0.0"
@@ -183,8 +190,9 @@ def show_window(public_url: str, store_url: str) -> None:
         window,
         text=(
             f"Panel: {public_url}\n"
-            f"Las tiendas en esta red usan: {store_url}\n"
-            "Deja esta ventana abierta. Si Windows pregunta, permite la app en redes privadas."
+            f"Las tiendas se conectan a: {store_url}\n"
+            "Descarga el instalador desde el panel y abrelo en la otra PC.\n"
+            "Deja esta ventana abierta. Si Windows pregunta, permite AM-CONNECT."
         ),
         justify="center",
         wraplength=480,

@@ -35,6 +35,14 @@ def test_agent_search_finds_the_bundled_runtime_copy(monkeypatch, tmp_path):
     assert found[0] == agent
 
 
+def test_lan_ip_list_includes_detected_address():
+    found = paths.list_lan_ips()
+    detected = paths.detect_lan_ip()
+    if detected:
+        assert detected in found
+        assert not detected.startswith("127.")
+
+
 def test_windows_agent_skips_a_linux_binary_named_exe(monkeypatch, tmp_path):
     linux_binary = tmp_path / "AM-CONNECT-Agent.exe"
     linux_binary.write_bytes(b"\x7fELF" + b"\x00" * 8)

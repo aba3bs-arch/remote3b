@@ -23,12 +23,13 @@ import uvicorn
 from dotenv import load_dotenv
 
 from connection_manager import ConnectionManager
-from host_setup import build_host_setup_zip, safe_package_stem
+from host_setup import build_host_installer_exe, safe_package_stem
 from installer import build_windows_installer
 from paths import (
     agent_search_dirs,
     detect_lan_ip,
     is_loopback_url,
+    list_lan_ips,
     runtime_root,
     user_data_dir,
     windows_agent_exe,
@@ -200,6 +201,50 @@ def _ws_base_url(request: Optional[Request] = None) -> str:
     return http_url.rstrip("/") + "/ws"
 
 
+def _store_ws_urls(request: Optional[Request] = None) -> list[str]:
+    """Addresses the generated store installer should try, in order."""
+    urls: list[str] = []
+
+    def add(url: str) -> None:
+        cleaned = (url or "").rstrip("/")
+        if cleaned and cleaned not in urls:
+            urls.append(cleaned)
+
+    add(_ws_base_url(request))
+    public = _public_base_url(request)
+    port = _url_port(public)
+    scheme_ws = "wss" if public.startswith("https://") else "ws"
+    if scheme_ws == "ws":
+        for ip in list_lan_ips():
+            add(f"ws://{ip}:{port}/ws")
+        try:
+            import socket
+
+            hostname = socket.gethostname().strip()
+        except OSError:
+            hostname = ""
+        if hostname and hostname.lower() not in {"localhost"}:
+            add(f"ws://{hostname}:{port}/ws")
+        add(f"ws://127.0.0.1:{port}/ws")
+    return urls
+
+
+def _firewall_status() -> dict:
+    path = user_data_dir().parent / "firewall.json"
+    if not path.is_file():
+        return {"allowed": None, "detail": ""}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"allowed": None, "detail": ""}
+    if not isinstance(payload, dict):
+        return {"allowed": None, "detail": ""}
+    return {
+        "allowed": payload.get("allowed"),
+        "detail": payload.get("detail") or "",
+    }
+
+
 def _device_payload(device_id: str, device: dict) -> dict:
     is_online = device_id in connection_manager.active_connections
     connection_error = device.get("connection_error")
@@ -245,12 +290,16 @@ async def connect_info(request: Request):
     panel_url = f"http://127.0.0.1:{_url_port(store_url, port)}"
     if request is not None and not is_loopback_url(str(request.base_url)):
         panel_url = str(request.base_url).rstrip("/")
+    firewall = _firewall_status()
     return {
         "status": "success",
         "panel_url": panel_url,
         "store_url": store_url,
         "ws_url": _ws_base_url(request),
+        "ws_urls": _store_ws_urls(request),
         "same_network": is_loopback_url(os.getenv("PUBLIC_URL") or "http://127.0.0.1"),
+        "firewall_allowed": firewall["allowed"],
+        "firewall_detail": firewall["detail"],
     }
 
 
@@ -728,10 +777,12 @@ async def device_installer(device_id: str, request: Request, authorization: str 
 
 def _host_config_payload(request: Request, device_id: str, device: dict) -> dict:
     device_token = security_manager.create_device_token(device_id, device["user_id"])
+    ws_urls = _store_ws_urls(request)
     return {
         "status": "success",
         "api_url": _public_base_url(request),
-        "server_url": _ws_base_url(request),
+        "server_url": ws_urls[0] if ws_urls else _ws_base_url(request),
+        "server_urls": ws_urls,
         "device_id": device_id,
         "device_token": device_token,
         "device_name": device.get("device_name") or device_id,
@@ -762,11 +813,11 @@ async def download_host_setup(device_id: str, request: Request, authorization: s
             detail="No esta el instalador de Windows del host. Usa el zip de AM-CONNECT para Windows.",
         )
     device = connected_devices[device_id]
-    package = build_host_setup_zip(agent_exe, _host_config_payload(request, device_id, device))
-    filename = f"{safe_package_stem(device.get('device_name') or device_id)}.zip"
+    package = build_host_installer_exe(agent_exe, _host_config_payload(request, device_id, device))
+    filename = f"{safe_package_stem(device.get('device_name') or device_id)}.exe"
     return Response(
         content=package,
-        media_type="application/zip",
+        media_type="application/octet-stream",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
 
@@ -1092,7 +1143,7 @@ async def http_exception_handler(request, exc):
 if __name__ == "__main__":
     import sys as _sys
 
-    host = os.getenv('HOST', '127.0.0.1' if getattr(_sys, 'frozen', False) else '0.0.0.0')
+    host = os.getenv('HOST', '0.0.0.0')
     port = int(os.getenv('PORT', 8000))
     use_ssl = os.getenv('USE_SSL', 'false').lower() == 'true'
     

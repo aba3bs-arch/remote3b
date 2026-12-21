@@ -31,6 +31,14 @@ def sidecar_config_path(folder: Path) -> Path:
     return folder / HOST_CONFIG_NAME
 
 
+def _valid_config(data: object) -> dict | None:
+    if not isinstance(data, dict):
+        return None
+    if not data.get("device_token") or not data.get("device_id") or not data.get("server_url"):
+        return None
+    return data
+
+
 def load_sidecar_config(folder: Path) -> dict | None:
     path = sidecar_config_path(folder)
     if not path.is_file():
@@ -39,19 +47,48 @@ def load_sidecar_config(folder: Path) -> dict | None:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    if not isinstance(data, dict):
+    return _valid_config(data)
+
+
+def load_embedded_config(executable: Path) -> dict | None:
+    """Read the store settings the panel appended to this installer."""
+    magic = b"\nAMCONNECTHOST1\n"
+    try:
+        data = executable.read_bytes()
+    except OSError:
         return None
-    if not data.get("device_token") or not data.get("device_id") or not data.get("server_url"):
+    marker = data.rfind(magic)
+    if marker < 0:
         return None
-    return data
+    start = marker + len(magic)
+    if start + 4 > len(data):
+        return None
+    length = int.from_bytes(data[start : start + 4], "big")
+    raw = data[start + 4 : start + 4 + length]
+    if len(raw) != length:
+        return None
+    try:
+        payload = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    return _valid_config(payload)
+
+
+def load_installer_config(folder: Path, executable: Path) -> dict | None:
+    return load_embedded_config(executable) or load_sidecar_config(folder)
 
 
 def write_agent_env(config: dict, folder: Path | None = None) -> Path:
     target_dir = folder or install_dir()
     target_dir.mkdir(parents=True, exist_ok=True)
     env_path = target_dir / ".env"
+    urls = config.get("server_urls") or [config["server_url"]]
+    if isinstance(urls, str):
+        urls = [urls]
+    joined = ",".join(str(item).strip() for item in urls if str(item).strip())
     lines = [
         f"SERVER_URL={config['server_url']}",
+        f"SERVER_URLS={joined or config['server_url']}",
         f"DEVICE_ID={config['device_id']}",
         f"DEVICE_TOKEN={config['device_token']}",
         f"DEVICE_NAME={config.get('device_name') or config['device_id']}",

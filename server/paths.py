@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import os
 import socket
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import urlparse
@@ -44,6 +45,25 @@ def is_loopback_url(url: str) -> bool:
     return host in _LOOPBACK_HOSTS
 
 
+def _usable_lan_ip(ip: str) -> bool:
+    if not ip or ip.startswith("127.") or ip.startswith("169.254.") or ip == "0.0.0.0":
+        return False
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        nums = [int(part) for part in parts]
+    except ValueError:
+        return False
+    if any(num < 0 or num > 255 for num in nums):
+        return False
+    if nums[0] >= 224:
+        return False
+    if nums == [255, 255, 255, 255]:
+        return False
+    return True
+
+
 def detect_lan_ip() -> str:
     """Best-effort address other PCs on this network can use to reach us."""
     try:
@@ -51,10 +71,79 @@ def detect_lan_ip() -> str:
             sock.connect(("8.8.8.8", 80))
             ip = sock.getsockname()[0]
     except OSError:
-        return ""
-    if not ip or ip.startswith("127."):
-        return ""
-    return ip
+        ip = ""
+    if _usable_lan_ip(ip):
+        return ip
+    for candidate in list_lan_ips():
+        return candidate
+    return ""
+
+
+def list_lan_ips() -> list[str]:
+    """Every IPv4 address another PC might use to reach this panel."""
+    found: list[str] = []
+
+    def add(ip: str) -> None:
+        if _usable_lan_ip(ip) and ip not in found:
+            found.append(ip)
+
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(("8.8.8.8", 80))
+            add(sock.getsockname()[0])
+    except OSError:
+        pass
+
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            add(info[4][0])
+    except OSError:
+        pass
+
+    if os.name == "nt":
+        _add_windows_ips(add)
+    else:
+        _add_posix_ips(add)
+    return found
+
+
+def _add_windows_ips(add) -> None:
+    import re
+
+    try:
+        output = subprocess.check_output(
+            ["ipconfig"],
+            text=True,
+            errors="ignore",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError):
+        return
+    for ip in re.findall(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", output):
+        if ip.startswith("255."):
+            continue
+        add(ip)
+
+
+def _add_posix_ips(add) -> None:
+    try:
+        import fcntl
+        import struct
+    except ImportError:
+        return
+    try:
+        names = os.listdir("/sys/class/net")
+    except OSError:
+        return
+    for name in names:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            packed = fcntl.ioctl(sock.fileno(), 0x8915, struct.pack("256s", name.encode()[:15]))
+            add(socket.inet_ntoa(packed[20:24]))
+        except OSError:
+            continue
+        finally:
+            sock.close()
 
 
 def agent_search_dirs() -> list[Path]:

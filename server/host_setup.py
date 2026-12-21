@@ -1,42 +1,53 @@
-"""Build the store host installer package downloaded from the panel."""
+"""Build the store host installer downloaded from the panel."""
 
 from __future__ import annotations
 
-import io
 import json
 import re
-import zipfile
 from pathlib import Path
 
 
 INSTALLER_EXE_NAME = "Instalar AM-CONNECT.exe"
 HOST_CONFIG_NAME = "host.json"
+CONFIG_MAGIC = b"\nAMCONNECTHOST1\n"
 
 
 def safe_package_stem(device_name: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", (device_name or "sucursal").strip())
     cleaned = cleaned.strip("-._") or "sucursal"
-    return f"AM-CONNECT-Host-{cleaned}"
+    return f"Instalar-AM-CONNECT-{cleaned}"
 
 
-def build_host_setup_zip(agent_exe: Path, config: dict) -> bytes:
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.write(agent_exe, INSTALLER_EXE_NAME)
-        archive.writestr(HOST_CONFIG_NAME, json.dumps(config, indent=2, ensure_ascii=False))
-        archive.writestr(
-            "LEEME.txt",
-            "\n".join(
-                [
-                    "AM-CONNECT - instalador del host de sucursal",
-                    "",
-                    "1. Extrae esta carpeta en la PC de la tienda.",
-                    "2. Abre Instalar AM-CONNECT.exe.",
-                    "3. Acepta la instalacion. El host queda iniciado y arranca con Windows.",
-                    "",
-                    "La PC de la tienda tiene que alcanzar la direccion del panel.",
-                    "",
-                ]
-            ),
-        )
-    return buffer.getvalue()
+def embed_host_config(exe_bytes: bytes, config: dict) -> bytes:
+    """Append store settings to the installer so one downloaded exe can connect."""
+    payload = json.dumps(config, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(payload) > 1_000_000:
+        raise ValueError("La configuracion del host es demasiado grande.")
+    return exe_bytes + CONFIG_MAGIC + len(payload).to_bytes(4, "big") + payload
+
+
+def read_embedded_host_config(source: Path | bytes) -> dict | None:
+    data = source if isinstance(source, (bytes, bytearray)) else Path(source).read_bytes()
+    marker = data.rfind(CONFIG_MAGIC)
+    if marker < 0:
+        return None
+    start = marker + len(CONFIG_MAGIC)
+    if start + 4 > len(data):
+        return None
+    length = int.from_bytes(data[start : start + 4], "big")
+    raw = data[start + 4 : start + 4 + length]
+    if len(raw) != length:
+        return None
+    try:
+        config = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    if not isinstance(config, dict):
+        return None
+    if not config.get("device_token") or not config.get("device_id") or not config.get("server_url"):
+        return None
+    return config
+
+
+def build_host_installer_exe(agent_exe: Path, config: dict) -> bytes:
+    return embed_host_config(agent_exe.read_bytes(), config)
