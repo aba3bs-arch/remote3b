@@ -19,6 +19,7 @@ hiddenimports = [
     "store",
     "installer",
     "host_setup",
+    "windows_firewall",
     "paths",
     "connection_manager",
     "models",
@@ -55,7 +56,7 @@ hiddenimports = [
 
 a = Analysis(
     [str(root / "desktop" / "am_connect_app.py")],
-    pathex=[str(root / "server"), str(root)],
+    pathex=[str(root / "server"), str(root / "desktop"), str(root)],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,

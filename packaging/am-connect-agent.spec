@@ -24,7 +24,7 @@ hiddenimports = [
 
 a = Analysis(
     [str(root / "desktop" / "am_connect_agent.py")],
-    pathex=[str(root / "client"), str(root / "desktop"), str(root)],
+    pathex=[str(root / "client"), str(root / "desktop"), str(root / "server"), str(root)],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,

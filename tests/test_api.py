@@ -118,16 +118,18 @@ def test_register_store_computer_and_installer():
     assert body["device_id"] == device_id
     assert body["device_token"]
     assert body["server_url"].startswith("ws")
+    assert body["server_urls"]
+    assert body["server_url"] == body["server_urls"][0]
 
 
 def test_host_setup_package_contains_the_windows_installer(tmp_path, monkeypatch):
-    import io
-    import json
-    import zipfile
+    from host_setup import read_embedded_host_config
 
     agent = tmp_path / "AM-CONNECT-Agent.exe"
     agent.write_bytes(b"MZ" + b"\x00" * 32)
     monkeypatch.setattr(main, "windows_agent_exe", lambda: agent)
+    monkeypatch.setattr(main, "detect_lan_ip", lambda: "10.4.4.8")
+    monkeypatch.setattr(main, "list_lan_ips", lambda: ["10.4.4.8"])
     headers = _auth_headers()
     created = client.post(
         "/api/devices/register",
@@ -137,14 +139,15 @@ def test_host_setup_package_contains_the_windows_installer(tmp_path, monkeypatch
     device_id = created.json()["device_id"]
     response = client.get(f"/api/devices/{device_id}/host-setup", headers=headers)
     assert response.status_code == 200, response.text
-    assert "application/zip" in response.headers["content-type"]
-    assert "AM-CONNECT-Host-ACER-PC-AM.zip" in response.headers["content-disposition"]
-    archive = zipfile.ZipFile(io.BytesIO(response.content))
-    assert archive.read("Instalar AM-CONNECT.exe").startswith(b"MZ")
-    config = json.loads(archive.read("host.json"))
+    assert "octet-stream" in response.headers["content-type"]
+    assert "Instalar-AM-CONNECT-ACER-PC-AM.exe" in response.headers["content-disposition"]
+    assert response.content.startswith(b"MZ")
+    config = read_embedded_host_config(response.content)
     assert config["device_id"] == device_id
     assert config["device_token"]
-    assert "LEEME.txt" in archive.namelist()
+    assert config["server_url"].startswith("ws://")
+    assert "127.0.0.1" not in config["server_url"]
+    assert any(url.startswith("ws://10.4.4.8:") for url in config["server_urls"])
 
 
 def test_download_rejects_a_linux_binary(monkeypatch):

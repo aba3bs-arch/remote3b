@@ -95,15 +95,47 @@ jobs:
           if (-not $renewed.access_token) {
             throw "No se pudo renovar la sesion"
           }
-          $hostZip = Join-Path $env:TEMP "am-connect-host.zip"
-          Invoke-WebRequest -UseBasicParsing -Headers $headers "http://127.0.0.1:$port/api/devices/$($device.device_id)/host-setup" -OutFile $hostZip
-          Add-Type -AssemblyName System.IO.Compression.FileSystem
-          $archive = [System.IO.Compression.ZipFile]::OpenRead($hostZip)
-          $names = @($archive.Entries | ForEach-Object { $_.FullName })
-          $archive.Dispose()
-          if ($names -notcontains "Instalar AM-CONNECT.exe" -or $names -notcontains "host.json") {
-            throw "El instalador del host no incluye el programa de la sucursal"
+          $installer = Join-Path $env:TEMP "Instalar-AM-CONNECT.exe"
+          Invoke-WebRequest -UseBasicParsing -Headers $headers "http://127.0.0.1:$port/api/devices/$($device.device_id)/host-setup" -OutFile $installer
+          $installerBytes = [System.IO.File]::ReadAllBytes($installer)
+          if ($installerBytes.Length -lt 1000000 -or $installerBytes[0] -ne 0x4D -or $installerBytes[1] -ne 0x5A) {
+            throw "El instalador generado por el panel no es un programa de Windows"
           }
+          $env:AM_CONNECT_HEADLESS = "1"
+          $setupCheck = Start-Process -FilePath $installer -ArgumentList "--setup-check" -Wait -PassThru
+          if ($setupCheck.ExitCode -eq 0) {
+            throw "El instalador generado dejo de abrir despues de agregar la configuracion"
+          }
+          $env:AM_CONNECT_DEVICE_ID = $device.device_id
+          python scripts/ci_read_host_config.py
+          if ($LASTEXITCODE -ne 0) {
+            throw "No se pudo leer la conexion del instalador generado"
+          }
+          $hostConfig = Get-Content (Join-Path $env:TEMP "am-connect-host.json") -Raw | ConvertFrom-Json
+          $env:SERVER_URL = $hostConfig.server_url
+          $env:SERVER_URLS = $hostConfig.server_url
+          $env:DEVICE_ID = $hostConfig.device_id
+          $env:DEVICE_TOKEN = $hostConfig.device_token
+          $env:DEVICE_NAME = $hostConfig.device_name
+          $storeHost = Start-Process -FilePath "dist\AM-CONNECT-Agent.exe" -ArgumentList "--run" -PassThru
+          $online = $false
+          foreach ($i in 1..30) {
+            Start-Sleep -Seconds 1
+            $listed = Invoke-RestMethod -Headers $headers "http://127.0.0.1:$port/api/devices"
+            $current = @($listed.devices | Where-Object { $_.device_id -eq $device.device_id })[0]
+            if ($current.is_online) {
+              $online = $true
+              break
+            }
+            if ($storeHost.HasExited) { break }
+          }
+          if (-not $online) {
+            Get-Content (Join-Path $env:LOCALAPPDATA "AM-CONNECT\agent.log") -ErrorAction SilentlyContinue
+            Get-Content (Join-Path $env:LOCALAPPDATA "AM-CONNECT\agent-status.txt") -ErrorAction SilentlyContinue
+            throw "El instalador generado por el panel no conecto la otra computadora"
+          }
+          Stop-Process -Id $storeHost.Id -Force -ErrorAction SilentlyContinue
+          Get-Process AM-CONNECT-Agent -ErrorAction SilentlyContinue | Stop-Process -Force
           Stop-Process -Id $panel.Id -Force -ErrorAction SilentlyContinue
           Get-Process AM-CONNECT -ErrorAction SilentlyContinue | Stop-Process -Force
 

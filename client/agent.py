@@ -22,6 +22,7 @@ import mss
 from PIL import Image
 from io import BytesIO
 import ssl
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 
@@ -61,6 +62,7 @@ class RemoteAgent:
             device_token: Device authentication token
         """
         self.server_url = server_url
+        self.server_urls = candidate_server_urls(server_url)
         self.device_id = device_id
         self.device_name = device_name
         self.device_token = device_token
@@ -138,20 +140,36 @@ class RemoteAgent:
             connector = aiohttp.TCPConnector(ssl=ssl_context)
             self._session = aiohttp.ClientSession(connector=connector)
             
-            ws_url = f"{self.server_url}/{self.device_id}?token={self.device_token}"
-            logger.info(f"Connecting to {ws_url}")
-            
-            self.websocket = await self._session.ws_connect(ws_url)
-            self.connected = True
-            self.reconnect_attempts = 0
-            
-            logger.info(f"Connected to server as {self.device_id}")
-            await self.send_system_info()
-            return True
+            last_error = None
+            for base in self.server_urls:
+                ws_url = f"{base.rstrip('/')}/{self.device_id}?token={quote(self.device_token, safe='')}"
+                logger.info(f"Connecting to {ws_url}")
+                write_connection_status(f"Conectando a {base}")
+                try:
+                    self.websocket = await asyncio.wait_for(self._session.ws_connect(ws_url), timeout=12)
+                    self.server_url = base
+                    self.connected = True
+                    self.reconnect_attempts = 0
+                    logger.info(f"Connected to server as {self.device_id}")
+                    write_connection_status(f"En linea con {base}")
+                    await self.send_system_info()
+                    return True
+                except Exception as exc:
+                    last_error = exc
+                    logger.error(f"Connection failed for {base}: {exc}")
+                    self.connected = False
+            if last_error is not None:
+                write_connection_status(
+                    "No se pudo conectar al panel. "
+                    f"Ultimo error: {last_error}. "
+                    "Deja AM-CONNECT abierto en la otra PC y permite la conexion en el firewall."
+                )
+            return False
         
         except Exception as e:
             logger.error(f"Connection failed: {e}")
             self.connected = False
+            write_connection_status(f"No se pudo conectar al panel: {e}")
             return False
     
     async def disconnect(self) -> None:
@@ -499,6 +517,31 @@ class RemoteAgent:
         
         except Exception as e:
             logger.error(f"Error sending system info: {e}")
+
+
+def candidate_server_urls(server_url: str) -> list[str]:
+    urls: list[str] = []
+    for raw in [server_url, *(os.getenv("SERVER_URLS") or "").split(",")]:
+        cleaned = (raw or "").strip().rstrip("/")
+        if cleaned and cleaned not in urls:
+            urls.append(cleaned)
+    return urls or ["ws://127.0.0.1:8000/ws"]
+
+
+def status_path() -> Path:
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AM-CONNECT"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return Path("agent-status.txt")
+    return base / "agent-status.txt"
+
+
+def write_connection_status(text: str) -> None:
+    try:
+        status_path().write_text(text.strip() + "\n", encoding="utf-8")
+    except OSError:
+        return
 
 
 async def main():

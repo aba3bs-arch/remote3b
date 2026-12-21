@@ -353,7 +353,7 @@ async function registerStoreComputer() {
     installCodeValue.textContent = installer.install_code || "";
     installCodeLine.hidden = !installer.install_code;
     downloadHostButton.hidden = false;
-    addMessage.textContent = `${name} registrada. Descarga el instalador, extrae la carpeta en la tienda y abre Instalar AM-CONNECT.exe.`;
+    addMessage.textContent = `${name} registrada. Descarga el instalador, copialo a la otra PC y abrelo.`;
     await loadDevicesFromApi();
   } catch (error) {
     addMessage.textContent = `No se pudo registrar: ${error.message}`;
@@ -400,7 +400,10 @@ async function loadConnectInfo() {
   const storeAddress = document.querySelector("#storeAddress");
   try {
     const info = await apiRequest("/api/connect-info");
-    storeAddress.textContent = `Las tiendas en esta red se conectan a ${info.store_url}. Deja AM-CONNECT abierto.`;
+    const firewall = info.firewall_allowed === false
+      ? " Windows Firewall todavia no permite esa conexion."
+      : "";
+    storeAddress.textContent = `Las tiendas se conectan a ${info.store_url}. Deja AM-CONNECT abierto.${firewall}`;
   } catch (_error) {
     storeAddress.textContent = "No se pudo leer la direccion de las tiendas.";
   }
@@ -440,11 +443,20 @@ async function downloadHostInstaller() {
   }
   addMessage.textContent = "Preparando el instalador...";
   try {
-    const token = auth.getAccessToken();
-    const response = await fetch(
-      `${API_BASE_URL}/api/devices/${encodeURIComponent(registeredDeviceId)}/host-setup`,
-      { headers: token ? { Authorization: `Bearer ${token}` } : {} }
-    );
+    const requestInstaller = () => {
+      const token = auth.getAccessToken();
+      return fetch(
+        `${API_BASE_URL}/api/devices/${encodeURIComponent(registeredDeviceId)}/host-setup`,
+        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
+      );
+    };
+    let response = await requestInstaller();
+    if (response.status === 401 || response.status === 403) {
+      const refreshed = await auth.refreshAccessToken();
+      if (refreshed) {
+        response = await requestInstaller();
+      }
+    }
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}));
       throw new Error(payload.message || payload.detail || `HTTP ${response.status}`);
@@ -455,10 +467,10 @@ async function downloadHostInstaller() {
     const disposition = response.headers.get("content-disposition") || "";
     const match = disposition.match(/filename="([^"]+)"/);
     link.href = url;
-    link.download = match ? match[1] : "AM-CONNECT-Host.zip";
+    link.download = match ? match[1] : "Instalar-AM-CONNECT.exe";
     link.click();
     URL.revokeObjectURL(url);
-    addMessage.textContent = "Instalador descargado. Extrae la carpeta en la PC de la tienda y abre Instalar AM-CONNECT.exe.";
+    addMessage.textContent = "Instalador descargado. Copialo a la otra PC y abrelo. Esa PC se conecta sola al panel.";
   } catch (error) {
     addMessage.textContent = `No se pudo descargar el instalador: ${error.message}`;
   }

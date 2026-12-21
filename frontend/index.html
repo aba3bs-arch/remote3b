@@ -46,7 +46,7 @@
 
         <section class="safety-note" role="note">
           <p id="dataSource">Inicia sesion para ver las computadoras de tus tiendas.</p>
-          <p id="storeAddress">Las tiendas tienen que estar en la misma red que esta PC, salvo que configures una direccion publica.</p>
+          <p id="storeAddress">Descarga el instalador y abrelo en la otra PC. Esa PC se conecta a este panel.</p>
           <span>Solo equipos de 3B o con permiso explicito.</span>
         </section>
 
@@ -149,7 +149,7 @@
     <dialog id="addDialog">
       <form id="addForm" class="dialog-card">
         <h2>Agregar equipo / Descargar</h2>
-        <p class="muted">Nombra la sucursal. Descarga el instalador, copialo a esa PC, extrae la carpeta y abre <strong>Instalar AM-CONNECT.exe</strong>. La tienda tiene que alcanzar esta computadora.</p>
+        <p class="muted">Nombra la sucursal y descarga el instalador. Copia ese ejecutable a la otra PC y abrelo. El instalador ya trae la conexion a este panel.</p>
         <label>
           Nombre del equipo
           <input id="newDeviceName" type="text" placeholder="3B7 Del Valle" />
@@ -183,7 +183,7 @@
           <li>En tu PC, abre <strong>AM-CONNECT.exe</strong>. El panel se abre en el navegador. Si arrancas con Python, entra a <strong>http://127.0.0.1:8000</strong>.</li>
           <li>Crea usuario e inicia sesion. Enter inicia sesion.</li>
           <li>Pulsa <strong>Agregar equipo / Descargar</strong>, nombra la sucursal y descarga el instalador.</li>
-          <li>En la tienda extrae el zip y abre <strong>Instalar AM-CONNECT.exe</strong>. Esa PC tiene que ver la direccion que muestra el panel.</li>
+          <li>Copia <strong>Instalar AM-CONNECT.exe</strong> a la otra PC y abrelo. El instalador ya sabe como conectarse a este panel.</li>
           <li>Cuando diga Online, pulsa <strong>Connect</strong>.</li>
         </ol>
         <p class="muted">Deja la ventana de AM-CONNECT abierta. Si Windows Firewall pregunta, permite la app en redes privadas. No uses https://localhost si el servidor esta en HTTP.</p>

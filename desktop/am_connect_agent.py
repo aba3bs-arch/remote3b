@@ -15,8 +15,9 @@ from host_install import (
     fetch_host_config,
     install_dir,
     install_host,
+    installed_exe,
     launch_installed_host,
-    load_sidecar_config,
+    load_installer_config,
 )
 
 SETUP_MESSAGE = (
@@ -72,12 +73,18 @@ def ensure_stdio() -> None:
             pass
 
 
+def headless() -> bool:
+    return os.getenv("AM_CONNECT_HEADLESS", "").strip() in {"1", "true", "yes"}
+
+
 def show_message(title: str, message: str, error: bool = False) -> None:
     write_log(message)
     try:
         print(message, flush=True)
     except Exception:
         pass
+    if headless():
+        return
     try:
         import tkinter as tk
         from tkinter import messagebox
@@ -152,6 +159,44 @@ def prompt_for_setup() -> dict | None:
     return result
 
 
+def status_file() -> Path:
+    return log_path().parent / "agent-status.txt"
+
+
+def show_status_window() -> None:
+    if headless():
+        return
+    try:
+        import tkinter as tk
+    except Exception:
+        return
+
+    window = tk.Tk()
+    window.title("AM-CONNECT Host")
+    window.geometry("520x180")
+    window.resizable(False, False)
+    label = tk.Label(
+        window,
+        text="Conectando con el panel...",
+        wraplength=480,
+        justify="center",
+        font=("Segoe UI", 11),
+    )
+    label.pack(expand=True, padx=16, pady=16)
+
+    def refresh() -> None:
+        try:
+            text = status_file().read_text(encoding="utf-8").strip()
+        except OSError:
+            text = ""
+        if text:
+            label.config(text=text)
+        window.after(1000, refresh)
+
+    refresh()
+    window.mainloop()
+
+
 def run_agent() -> None:
     if not os.getenv("DEVICE_TOKEN"):
         show_message("AM-CONNECT", SETUP_MESSAGE, error=True)
@@ -163,14 +208,21 @@ def run_agent() -> None:
     )
     root = runtime_root()
     sys.path.insert(0, str(root / "client"))
+    import threading
     import asyncio
     import agent as agent_module
 
+    if not headless():
+        threading.Thread(target=show_status_window, daemon=True).start()
     asyncio.run(agent_module.main())
 
 
 def apply_config(config: dict) -> None:
     os.environ["SERVER_URL"] = config["server_url"]
+    urls = config.get("server_urls") or [config["server_url"]]
+    if isinstance(urls, str):
+        urls = [urls]
+    os.environ["SERVER_URLS"] = ",".join(str(item).strip() for item in urls if str(item).strip())
     os.environ["DEVICE_ID"] = config["device_id"]
     os.environ["DEVICE_TOKEN"] = config["device_token"]
     os.environ["DEVICE_NAME"] = config.get("device_name") or config["device_id"]
@@ -200,12 +252,15 @@ def main() -> None:
         print(SETUP_MESSAGE, flush=True)
         raise SystemExit(1)
 
-    sidecar = load_sidecar_config(exe_dir())
-    if sidecar and "--run" not in sys.argv:
-        perform_install(sidecar)
+    packaged = load_installer_config(exe_dir(), current_executable())
+    already_installed = current_executable() == installed_exe().resolve()
+    if packaged and "--run" not in sys.argv and not already_installed:
+        perform_install(packaged)
         return
 
     load_settings()
+    if packaged and not os.getenv("DEVICE_TOKEN"):
+        apply_config(packaged)
     if "--run" in sys.argv or os.getenv("DEVICE_TOKEN"):
         run_agent()
         return
