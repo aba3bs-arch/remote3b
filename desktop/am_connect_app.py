@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import socket
@@ -10,8 +11,12 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
 import webbrowser
 from pathlib import Path
+from urllib.parse import urlparse
+
+_instance_lock = None
 
 
 def runtime_root() -> Path:
@@ -124,6 +129,166 @@ def _find_bindable_port(start: int, span: int = 100) -> int:
     )
 
 
+def acquire_instance_lock() -> bool:
+    """Only one panel server may use this PC's saved branches at a time."""
+    global _instance_lock
+    handle = (log_dir() / "panel.lock").open("a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return False
+    _instance_lock = handle
+    return True
+
+
+def is_panel_running(base_url: str, timeout: float = 3.0) -> bool:
+    request = urllib.request.Request(
+        base_url.rstrip("/") + "/health",
+        headers={"User-Agent": "AM-CONNECT"},
+    )
+    try:
+        if _loopback(base_url):
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            opened = opener.open(request, timeout=timeout)
+        else:
+            opened = urllib.request.urlopen(request, timeout=timeout)
+        with opened as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(payload, dict) and payload.get("status") == "healthy" and "connected_devices" in payload
+
+
+def running_panel_url() -> str:
+    """Address of a panel server already open on this PC, if any."""
+    candidates = []
+    try:
+        candidates.append(int(port_path().read_text(encoding="utf-8").strip()))
+    except (OSError, ValueError):
+        pass
+    try:
+        candidates.append(int(os.getenv("PORT", "8000")))
+    except ValueError:
+        candidates.append(8000)
+    for port in dict.fromkeys(candidates):
+        url = f"http://127.0.0.1:{port}"
+        if _port_open("127.0.0.1", port) and is_panel_running(url):
+            return url
+    return ""
+
+
+def mode_path() -> Path:
+    return log_dir() / "launcher.json"
+
+
+def load_mode() -> dict:
+    try:
+        payload = json.loads(mode_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def save_mode(mode: str, viewer_url: str = "") -> None:
+    previous = load_mode()
+    payload = {"mode": mode, "viewer_url": viewer_url or previous.get("viewer_url", "")}
+    try:
+        mode_path().write_text(json.dumps(payload), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def normalize_viewer_url(value: str) -> str:
+    text = (value or "").strip()
+    if not text:
+        return ""
+    if "://" not in text:
+        text = "https://" + text
+    try:
+        parsed = urlparse(text)
+        parsed.port
+    except ValueError:
+        return ""
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname or " " in parsed.netloc:
+        return ""
+    return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def choose_mode() -> str:
+    """Ask whether this PC is the main server or a viewer of another one."""
+    import tkinter as tk
+
+    saved = load_mode()
+    choice = {"mode": ""}
+    window = tk.Tk()
+    window.title("AM-CONNECT")
+    window.geometry("560x420")
+    window.resizable(False, False)
+
+    tk.Label(window, text="AM-CONNECT", font=("Segoe UI", 16, "bold")).pack(pady=(16, 6))
+    tk.Label(
+        window,
+        text="Las sucursales se guardan en el servidor principal.\nDesde otra computadora entra como visor.",
+        justify="center",
+    ).pack()
+
+    def start_server_mode() -> None:
+        choice["mode"] = "server"
+        save_mode("server")
+        window.destroy()
+
+    tk.Button(
+        window,
+        text="Abrir como servidor principal en esta PC",
+        command=start_server_mode,
+        width=42,
+        height=2,
+    ).pack(pady=14)
+
+    viewer = tk.LabelFrame(window, text="Entrar como visor", padx=12, pady=10)
+    viewer.pack(fill="x", padx=24)
+    tk.Label(viewer, text="Pega la direccion que muestra el servidor principal:").pack(anchor="w")
+    address = tk.Entry(viewer)
+    address.insert(0, saved.get("viewer_url", ""))
+    address.pack(fill="x", pady=6)
+    message = tk.Label(viewer, text="", fg="#a33", wraplength=470)
+
+    def open_viewer(_event=None) -> None:
+        url = normalize_viewer_url(address.get())
+        if not url:
+            message.config(text="Escribe la direccion del servidor principal.")
+            return
+        message.config(text="Buscando el servidor principal...", fg="#333")
+        window.update()
+        if not is_panel_running(url, timeout=10):
+            message.config(
+                text="Esa direccion no abre AM-CONNECT. Revisa que el servidor principal siga abierto y copia su direccion actual.",
+                fg="#a33",
+            )
+            return
+        choice["mode"] = "viewer"
+        save_mode("viewer", url)
+        webbrowser.open(url)
+        window.destroy()
+
+    address.bind("<Return>", open_viewer)
+    tk.Button(viewer, text="Entrar como visor", command=open_viewer, width=22, height=1).pack(pady=4)
+    message.pack()
+    if saved.get("mode") == "viewer":
+        address.focus_set()
+    window.mainloop()
+    return choice["mode"]
+
+
 def wait_for_server(host: str, port: int, timeout: float = 90.0) -> bool:
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -195,7 +360,7 @@ def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
     window.resizable(False, False)
     state = {"remote_url": remote_url, "store_url": store_url}
     status = tk.Label(window, text="", justify="center", wraplength=520)
-    tk.Label(window, text="AM-CONNECT esta abierto", font=("Segoe UI", 16, "bold")).pack(pady=(18, 8))
+    tk.Label(window, text="Servidor principal AM-CONNECT", font=("Segoe UI", 16, "bold")).pack(pady=(18, 8))
     status.pack(pady=6)
 
     def render_status() -> None:
@@ -210,7 +375,7 @@ def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
                 f"Panel en esta PC: {panel_url}\n"
                 f"{remote_line}"
                 f"Las tiendas se conectan a: {state['store_url']}\n"
-                "Nadie en la otra PC tiene que aceptar. Connect entra directo.\n"
+                "Desde otra computadora entra como visor con esa direccion y tu mismo usuario.\n"
                 "Deja esta ventana abierta."
             )
         )
@@ -333,7 +498,27 @@ def main() -> None:
     ensure_stdio()
     headless = "--headless" in sys.argv or "--serve" in sys.argv
 
+    if not headless and "--server" not in sys.argv:
+        existing = running_panel_url()
+        if existing:
+            write_log(f"AM-CONNECT ya estaba abierto en {existing}")
+            webbrowser.open(existing)
+            return
+        if choose_mode() != "server":
+            return
+
     try:
+        if not acquire_instance_lock():
+            existing = ""
+            for _ in range(30):
+                existing = running_panel_url()
+                if existing:
+                    break
+                time.sleep(0.5)
+            write_log("AM-CONNECT ya estaba abierto en esta PC.")
+            if existing and not headless:
+                webbrowser.open(existing)
+            return
         root = runtime_root()
         stage_bundled_agent(root)
         host, port, public_url = configure_environment()

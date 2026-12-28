@@ -2,25 +2,18 @@ const auth = window.AMConnectAuth;
 const API_BASE_URL = (window.AM_CONNECT_CONFIG?.apiBaseUrl || "").replace(/\/$/, "");
 let sessionPromptShown = false;
 
-const sampleDevices = [
-  { device_id: "device_001", device_name: "3B Fusion", os: "Windows", is_online: true, last_accessed: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
-  { device_id: "device_002", device_name: "3B10 ElMezquite", os: "Windows", is_online: true, last_accessed: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString() },
-  { device_id: "device_003", device_name: "3B2 pueblo nuevo", os: "Windows", is_online: true, last_accessed: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString() },
-  { device_id: "device_004", device_name: "3B5 Lomas Dos", os: "Windows", is_online: true, last_accessed: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString() },
-  { device_id: "device_005", device_name: "3B6 Soli", os: "Windows", is_online: true, last_accessed: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString() },
-  { device_id: "device_006", device_name: "3B7 Del Valle", os: "Windows", is_online: true, last_accessed: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString() },
-  { device_id: "device_007", device_name: "3B9 B. Aires", os: "Windows", is_online: true, last_accessed: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000).toISOString() },
-  { device_id: "device_008", device_name: "EastTexas", os: "Windows", is_online: false, last_accessed: new Date(Date.now() - 9 * 60 * 60 * 1000).toISOString() },
-  { device_id: "device_009", device_name: "TabletAcacia", os: "Windows", is_online: false, last_accessed: "2024-11-12T14:38:30" },
-];
-
 const state = {
   devices: [],
   selectedId: null,
   filter: "",
   usingApi: false,
   username: "",
+  loadError: "",
+  serverName: "",
 };
+let loadSequence = 0;
+let loadsInFlight = 0;
+let registering = false;
 
 const rows = document.querySelector("#computerRows");
 const searchInput = document.querySelector("#searchInput");
@@ -105,14 +98,42 @@ function normalizeApiDevice(device) {
   };
 }
 
-function promptExpiredSession(message) {
-  auth.clearSessionTokens();
+function hasSession() {
+  return Boolean(auth.getAccessToken() || auth.getRefreshToken());
+}
+
+function clearDeviceList() {
+  loadSequence += 1;
+  state.devices = [];
   state.usingApi = false;
   state.username = "";
+  state.loadError = "";
+  state.selectedId = null;
+}
+
+function openAccountDialog() {
+  tokenInput.value = auth.getAccessToken();
+  const accountStatus = document.querySelector("#accountStatus");
+  const signedIn = hasSession();
+  accountStatus.hidden = !signedIn;
+  accountStatus.textContent = signedIn
+    ? `Sesion iniciada${state.username ? ` como ${state.username}` : ""}${state.serverName ? ` en el servidor ${state.serverName}` : ""}.`
+    : "";
+  document.querySelector("#logoutButton").hidden = !signedIn;
+  if (!tokenDialog.open) {
+    tokenDialog.showModal();
+  }
+}
+
+function promptExpiredSession(message) {
+  auth.clearSessionTokens();
+  clearDeviceList();
+  dataSource.textContent = "Tu sesion expiro. Vuelve a iniciar sesion.";
+  render();
   authMessage.textContent = message || "Tu sesion expiro. Vuelve a iniciar sesion.";
   if (!sessionPromptShown) {
     sessionPromptShown = true;
-    tokenDialog.showModal();
+    openAccountDialog();
   }
 }
 
@@ -122,7 +143,7 @@ async function apiRequest(url, options = {}, retried = false) {
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const response = await fetch(`${API_BASE_URL}${url}`, { ...options, headers });
+  const response = await fetch(`${API_BASE_URL}${url}`, { cache: "no-store", ...options, headers });
   const contentType = response.headers.get("content-type") || "";
   if (!contentType.includes("application/json")) {
     const text = await response.text();
@@ -135,8 +156,14 @@ async function apiRequest(url, options = {}, retried = false) {
   if (!response.ok) {
     const message = payload.message || payload.detail || `HTTP ${response.status}`;
     if (!retried && auth.isSessionAuthFailure(response.status, message)) {
+      if (auth.getAccessToken() && auth.getAccessToken() !== token) {
+        return apiRequest(url, options, true);
+      }
       const refreshed = await auth.refreshAccessToken();
       if (refreshed) {
+        return apiRequest(url, options, true);
+      }
+      if (auth.getAccessToken() && auth.getAccessToken() !== token) {
         return apiRequest(url, options, true);
       }
       if (token || auth.getRefreshToken()) {
@@ -163,7 +190,7 @@ function render() {
   rows.innerHTML = "";
 
   if (devices.length === 0) {
-    rows.innerHTML = '<tr><td colspan="3">No hay computadoras. Pulsa Agregar equipo / Descargar.</td></tr>';
+    renderEmptyState();
   } else {
     devices.forEach((device) => {
       const row = document.createElement("tr");
@@ -180,6 +207,7 @@ function render() {
           <div class="status-actions">
             <button class="connect-small" type="button" ${device.is_online ? "" : "disabled"}>Connect</button>
             <span class="status ${device.is_online ? "online" : "offline"}">${status}</span>
+            ${device.is_online ? "" : '<button class="connect-small installer-small" type="button">Instalador</button>'}
           </div>
         </td>
         <td>${escapeHtml(relativeAccessed(device.last_accessed || device.last_seen))}</td>
@@ -192,13 +220,60 @@ function render() {
         event.stopPropagation();
         openRemoteSession(device);
       });
+      row.querySelector(".installer-small")?.addEventListener("click", (event) => {
+        event.stopPropagation();
+        openExistingInstaller(device);
+      });
       rows.appendChild(row);
     });
   }
 
-  if (state.username) {
-    accountButton.textContent = state.username.slice(0, 1).toUpperCase();
+  const signedIn = hasSession();
+  accountButton.textContent = state.username ? state.username.slice(0, 1).toUpperCase() : "?";
+  tokenButton.textContent = signedIn ? (state.username ? `Cuenta: ${state.username}` : "Mi cuenta") : "Iniciar sesion";
+}
+
+function renderEmptyState() {
+  const row = document.createElement("tr");
+  const cell = document.createElement("td");
+  cell.colSpan = 3;
+  cell.className = "empty-state";
+  const text = document.createElement("p");
+  cell.appendChild(text);
+  row.appendChild(cell);
+
+  let action = null;
+  if (!hasSession()) {
+    text.textContent = "Inicia sesion para ver las sucursales que registraste.";
+    action = ["Iniciar sesion", openAccountDialog];
+  } else if (state.loadError) {
+    text.textContent = `No se pudieron cargar tus sucursales: ${state.loadError}`;
+    action = ["Reintentar", loadDevicesFromApi];
+  } else if (!state.usingApi) {
+    text.textContent = "Cargando tus sucursales...";
+  } else if (state.devices.length > 0) {
+    text.textContent = "Ninguna sucursal coincide con la busqueda.";
+  } else {
+    const who = state.username ? `El usuario ${state.username}` : "Este usuario";
+    const where = state.serverName ? ` en el servidor ${state.serverName}` : "";
+    text.textContent = `${who} no tiene sucursales registradas${where}. Pulsa Agregar equipo / Descargar, o entra con el usuario que las registro.`;
+    action = ["Cambiar de usuario", openAccountDialog];
   }
+  if (action) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "primary-action";
+    button.textContent = action[0];
+    button.addEventListener("click", () => action[1]());
+    cell.appendChild(button);
+  }
+  rows.appendChild(row);
+}
+
+function describeSession() {
+  const who = state.username ? `Sesion de ${state.username}` : "Sesion activa";
+  const where = state.serverName ? ` en ${state.serverName}` : "";
+  dataSource.textContent = `${who}${where}. Sucursales registradas: ${state.devices.length}.`;
 }
 
 function openRemoteSession(device) {
@@ -214,41 +289,58 @@ function openRemoteSession(device) {
 }
 
 async function loadDevicesFromApi() {
-  const token = auth.getAccessToken() || auth.getRefreshToken();
-  if (!token) {
-    state.devices = sampleDevices;
-    state.usingApi = false;
-    state.username = "";
-    dataSource.textContent = "Mostrando ejemplo. Inicia sesion para ver tus PCs reales.";
+  if (!hasSession()) {
+    clearDeviceList();
+    dataSource.textContent = "Inicia sesion para ver las computadoras de tus tiendas.";
     render();
     return;
   }
 
+  loadSequence += 1;
+  const sequence = loadSequence;
+  loadsInFlight += 1;
+  if (!state.usingApi) {
+    render();
+  }
   try {
     const payload = await apiRequest("/api/devices");
+    if (sequence !== loadSequence) {
+      return;
+    }
     state.devices = (payload.devices || []).map(normalizeApiDevice);
     state.usingApi = true;
+    state.loadError = "";
     sessionPromptShown = false;
-    dataSource.textContent =
-      state.devices.length === 0
-        ? "Sesion activa. Agrega la primera computadora de tienda."
-        : `Computadoras usadas: ${state.devices.length}`;
-    try {
-      const me = await apiRequest("/api/me");
-      state.username = me.user?.username || "";
-    } catch (_error) {
-      state.username = "";
+    if (!state.username) {
+      try {
+        const me = await apiRequest("/api/me");
+        if (sequence !== loadSequence) {
+          return;
+        }
+        state.username = me.user?.username || "";
+      } catch (error) {
+        if (error.sessionExpired) {
+          throw error;
+        }
+      }
     }
+    describeSession();
   } catch (error) {
     if (error.sessionExpired) {
-      state.devices = [];
-      state.usingApi = false;
-      dataSource.textContent = "Tu sesion expiro. Vuelve a iniciar sesion.";
-    } else {
-      state.devices = sampleDevices;
-      state.usingApi = false;
-      dataSource.textContent = `No se pudo cargar la API (${error.message}). Mostrando ejemplo.`;
+      if (!hasSession()) {
+        clearDeviceList();
+        dataSource.textContent = "Tu sesion expiro. Vuelve a iniciar sesion.";
+        render();
+      }
+      return;
     }
+    if (sequence !== loadSequence) {
+      return;
+    }
+    state.loadError = error.message;
+    dataSource.textContent = `No se pudieron actualizar tus sucursales (${error.message}). Se reintentara en unos segundos.`;
+  } finally {
+    loadsInFlight -= 1;
   }
 
   if (!state.selectedId || !state.devices.some((device) => device.device_id === state.selectedId)) {
@@ -272,15 +364,22 @@ async function loginWithCredentials() {
   authMessage.textContent = "Autenticando...";
   try {
     const payload = await apiRequest(`/api/auth/login?${params.toString()}`, { method: "POST" });
+    clearDeviceList();
+    auth.clearSessionTokens();
     auth.saveSessionTokens(payload.access_token, payload.refresh_token);
     tokenInput.value = payload.access_token;
     passwordInput.value = "";
     totpInput.value = "";
     state.username = payload.user.username;
     sessionPromptShown = false;
+    state.filter = "";
+    searchInput.value = "";
     authMessage.textContent = `Sesion iniciada como ${payload.user.username}.`;
+    showView("computers");
     await loadDevicesFromApi();
-    tokenDialog.close();
+    if (hasSession()) {
+      tokenDialog.close();
+    }
   } catch (error) {
     authMessage.textContent = `Error de autenticacion: ${error.message}`;
   }
@@ -297,18 +396,20 @@ async function registerUser() {
   const params = new URLSearchParams({ username, email, password });
   authMessage.textContent = "Creando usuario...";
   try {
-    const payload = await apiRequest(`/api/auth/register?${params.toString()}`, { method: "POST" });
-    authMessage.textContent = `Usuario ${payload.username} creado. Ahora inicia sesion.`;
+    await apiRequest(`/api/auth/register?${params.toString()}`, { method: "POST" });
   } catch (error) {
     authMessage.textContent = `No se pudo crear usuario: ${error.message}`;
+    return;
   }
+  emailInput.value = "";
+  await loginWithCredentials();
 }
 
 function requireAuthForAction() {
-  if (auth.getAccessToken() || auth.getRefreshToken()) {
+  if (hasSession()) {
     return true;
   }
-  tokenDialog.showModal();
+  openAccountDialog();
   return false;
 }
 
@@ -323,39 +424,97 @@ async function ensureSession() {
     authMessage.textContent = error.sessionExpired
       ? error.message
       : `No se pudo validar la sesion: ${error.message}`;
-    if (!tokenDialog.open) {
-      tokenDialog.showModal();
-    }
+    openAccountDialog();
     return false;
   }
 }
 
-async function registerStoreComputer() {
+async function showInstaller(deviceId) {
+  registeredDeviceId = deviceId;
+  downloadHostButton.hidden = false;
+  const installer = await apiRequest(`/api/devices/${encodeURIComponent(deviceId)}/installer`);
+  installerCommand.value = installer.command;
+  installCodeValue.textContent = installer.install_code || "";
+  installCodeLine.hidden = !installer.install_code;
+}
+
+function resetAddDialog() {
+  addMessage.textContent = "";
+  installerCommand.value = "";
+  registeredDeviceId = "";
+  installCodeLine.hidden = true;
+  downloadHostButton.hidden = true;
+  newDeviceName.value = "";
+  newDeviceName.disabled = false;
+  newDeviceOs.disabled = false;
+  document.querySelector("#registerDeviceButton").hidden = false;
+}
+
+async function openExistingInstaller(device) {
   if (!(await ensureSession())) {
     return;
   }
-  const name = newDeviceName.value.trim();
-  if (!name) {
-    addMessage.textContent = "Escribe el nombre de la tienda o de la PC.";
+  resetAddDialog();
+  newDeviceName.value = device.device_name;
+  newDeviceOs.value = device.os === "Linux" ? "Linux" : "Windows";
+  newDeviceName.disabled = true;
+  newDeviceOs.disabled = true;
+  document.querySelector("#registerDeviceButton").hidden = true;
+  addMessage.textContent = `Preparando el instalador de ${device.device_name}...`;
+  addDialog.showModal();
+  try {
+    await showInstaller(device.device_id);
+    addMessage.textContent = `Descarga el instalador de ${device.device_name}, copialo a esa PC y abrelo.`;
+  } catch (error) {
+    addMessage.textContent = `No se pudo preparar el instalador: ${error.message}`;
+  }
+}
+
+async function registerStoreComputer() {
+  if (registering || newDeviceName.disabled) {
     return;
   }
-  addMessage.textContent = "Registrando computadora...";
+  registering = true;
+  const registerDeviceButton = document.querySelector("#registerDeviceButton");
+  registerDeviceButton.disabled = true;
   try {
-    const params = new URLSearchParams({ device_name: name, os: newDeviceOs.value });
-    const created = await apiRequest(`/api/devices/register?${params.toString()}`, { method: "POST" });
-    const installer = await apiRequest(`/api/devices/${encodeURIComponent(created.device_id)}/installer`);
-    installerCommand.value = installer.command;
-    registeredDeviceId = created.device_id;
-    installCodeValue.textContent = installer.install_code || "";
-    installCodeLine.hidden = !installer.install_code;
-    downloadHostButton.hidden = false;
-    addMessage.textContent = `${name} registrada. Descarga el instalador, copialo a la otra PC y abrelo.`;
-    await loadDevicesFromApi();
-  } catch (error) {
-    addMessage.textContent = `No se pudo registrar: ${error.message}`;
-    if (error.sessionExpired && !tokenDialog.open) {
-      tokenDialog.showModal();
+    if (!(await ensureSession())) {
+      return;
     }
+    const name = newDeviceName.value.trim();
+    if (!name) {
+      addMessage.textContent = "Escribe el nombre de la tienda o de la PC.";
+      return;
+    }
+    addMessage.textContent = "Registrando computadora...";
+    let created;
+    try {
+      const params = new URLSearchParams({ device_name: name, os: newDeviceOs.value });
+      created = await apiRequest(`/api/devices/register?${params.toString()}`, { method: "POST" });
+    } catch (error) {
+      addMessage.textContent = `No se pudo registrar: ${error.message}`;
+      if (error.sessionExpired) {
+        openAccountDialog();
+      }
+      return;
+    }
+    state.filter = "";
+    searchInput.value = "";
+    state.selectedId = created.device_id;
+    showView("computers");
+    await loadDevicesFromApi();
+    newDeviceName.disabled = true;
+    newDeviceOs.disabled = true;
+    registerDeviceButton.hidden = true;
+    try {
+      await showInstaller(created.device_id);
+      addMessage.textContent = `${name} registrada. Descarga el instalador, copialo a la otra PC y abrelo.`;
+    } catch (error) {
+      addMessage.textContent = `${name} registrada, pero no se pudo preparar el instalador: ${error.message}`;
+    }
+  } finally {
+    registering = false;
+    registerDeviceButton.disabled = false;
   }
 }
 
@@ -399,6 +558,13 @@ async function loadConnectInfo() {
   const copyPublicUrlButton = document.querySelector("#copyPublicUrlButton");
   try {
     const info = await apiRequest("/api/connect-info");
+    if (info.server_name && info.server_name !== state.serverName) {
+      state.serverName = info.server_name;
+      if (state.usingApi && !state.loadError) {
+        describeSession();
+        render();
+      }
+    }
     if (info.remote_ready && info.public_url) {
       publicPanelUrl = info.public_url;
       storeAddress.textContent = `Desde cualquier red o pais abre ${info.public_url}. Las tiendas se conectan ahi aunque nadie este frente a la PC. Deja AM-CONNECT abierto.`;
@@ -496,11 +662,7 @@ document.querySelector("#addComputerButton").addEventListener("click", async () 
   if (!(await ensureSession())) {
     return;
   }
-  addMessage.textContent = "";
-  installerCommand.value = "";
-  registeredDeviceId = "";
-  installCodeLine.hidden = true;
-  downloadHostButton.hidden = true;
+  resetAddDialog();
   addDialog.showModal();
 });
 
@@ -527,8 +689,7 @@ document.querySelectorAll("[data-view]").forEach((item) => {
     }
     event.preventDefault();
     if (view === "account") {
-      tokenInput.value = auth.getAccessToken();
-      tokenDialog.showModal();
+      openAccountDialog();
       return;
     }
     showView(view);
@@ -538,20 +699,26 @@ document.querySelectorAll("[data-view]").forEach((item) => {
   });
 });
 
-tokenButton.addEventListener("click", () => {
-  tokenInput.value = auth.getAccessToken();
-  tokenDialog.showModal();
-});
-accountButton.addEventListener("click", () => {
-  tokenInput.value = auth.getAccessToken();
-  tokenDialog.showModal();
-});
+tokenButton.addEventListener("click", openAccountDialog);
+accountButton.addEventListener("click", openAccountDialog);
 registerButton.addEventListener("click", registerUser);
+document.querySelector("#logoutButton").addEventListener("click", () => {
+  auth.clearSessionTokens();
+  clearDeviceList();
+  authMessage.textContent = "Sesion cerrada.";
+  loadDevicesFromApi();
+  openAccountDialog();
+});
 saveTokenButton.addEventListener("click", () => {
   const token = tokenInput.value.trim();
-  auth.clearSessionTokens();
-  if (token) {
+  if (!token) {
+    authMessage.textContent = "Pega un token o inicia sesion con tu usuario.";
+    return;
+  }
+  if (token !== auth.getAccessToken()) {
+    auth.clearSessionTokens();
     auth.saveSessionTokens(token);
+    clearDeviceList();
   }
   sessionPromptShown = false;
   tokenDialog.close();
@@ -580,11 +747,21 @@ document.querySelector("#copyPublicUrlButton")?.addEventListener("click", async 
   document.querySelector("#storeAddress").textContent = `Direccion copiada: ${publicPanelUrl}`;
 });
 
+window.addEventListener("storage", (event) => {
+  if (event.key === auth.REFRESH_STORAGE_KEY || event.key === null || (event.key === auth.TOKEN_STORAGE_KEY && !auth.getRefreshToken())) {
+    clearDeviceList();
+    loadDevicesFromApi();
+  }
+});
+
 loadConnectInfo();
 loadDevicesFromApi();
+if (!hasSession()) {
+  openAccountDialog();
+}
 window.setInterval(() => {
   loadConnectInfo();
-  if (state.usingApi) {
+  if (hasSession() && loadsInFlight === 0) {
     loadDevicesFromApi();
   }
 }, 10000);

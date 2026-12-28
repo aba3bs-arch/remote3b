@@ -62,6 +62,12 @@ async function refreshAccessToken() {
         method: "POST",
       });
       const payload = await response.json().catch(() => ({}));
+      if (getRefreshToken() !== refreshToken) {
+        return Boolean(getAccessToken());
+      }
+      if (response.status >= 500) {
+        throw new Error(`El servidor no respondio (HTTP ${response.status}).`);
+      }
       if (!response.ok || !payload.access_token) {
         return false;
       }

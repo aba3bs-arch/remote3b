@@ -68,6 +68,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+@app.middleware("http")
+async def disable_stale_panel_cache(request: Request, call_next):
+    response = await call_next(request)
+    path = request.url.path
+    if path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    elif path in {"/", "/dashboard", "/session"} or path.startswith("/assets/"):
+        response.headers["Cache-Control"] = "no-cache"
+    return response
+
+
 # Initialize managers
 DATA_DIR = user_data_dir()
 app_store = AppStore(DATA_DIR / "am_connect.json")
@@ -76,12 +87,25 @@ security_manager = SecurityManager(store=app_store)
 
 # Store connected devices (runtime overlay on persisted records)
 connected_devices: Dict[str, dict] = {}
-for saved_id, saved_device in app_store.devices().items():
-    connected_devices[saved_id] = {
-        **saved_device,
-        "is_online": False,
-        "in_session": False,
-    }
+
+
+def _load_saved_devices() -> None:
+    for saved_id, saved_device in app_store.devices().items():
+        if saved_id in connected_devices or not isinstance(saved_device, dict):
+            continue
+        connected_devices[saved_id] = {
+            **saved_device,
+            "is_online": False,
+            "in_session": False,
+        }
+
+
+def _sync_store() -> None:
+    app_store.sync()
+    _load_saved_devices()
+
+
+_load_saved_devices()
 latest_screenshots: Dict[str, dict] = {}
 file_transfers: Dict[str, dict] = {}
 audit_events = []
@@ -114,7 +138,16 @@ def _current_user_payload(authorization: Optional[str]) -> dict:
 
     if payload.get('type') != 'access':
         raise HTTPException(status_code=403, detail="Access token required")
+    if not _known_user(payload.get('sub')):
+        raise HTTPException(status_code=401, detail="Invalid token")
     return payload
+
+
+def _known_user(user_id: Optional[str]) -> bool:
+    if security_manager.user_by_id(user_id) is not None:
+        return True
+    _sync_store()
+    return security_manager.user_by_id(user_id) is not None
 
 
 def _current_user_id(authorization: Optional[str]) -> str:
@@ -124,9 +157,11 @@ def _current_user_id(authorization: Optional[str]) -> str:
 def _require_device_access(device_id: str, authorization: Optional[str]) -> str:
     user_id = _current_user_id(authorization)
     if device_id not in connected_devices:
+        _sync_store()
+    if device_id not in connected_devices:
         raise HTTPException(status_code=404, detail="Device not found")
 
-    if connected_devices[device_id]['user_id'] != user_id:
+    if connected_devices[device_id].get('user_id') != user_id:
         raise HTTPException(status_code=403, detail="Device is not assigned to this user")
     return user_id
 
@@ -145,6 +180,7 @@ def _record_audit(action: str, user_id: str, device_id: Optional[str] = None, de
 
 
 def _persist_devices() -> None:
+    _sync_store()
     serializable = {}
     for device_id, device in connected_devices.items():
         serializable[device_id] = {
@@ -232,6 +268,15 @@ def _store_ws_urls(request: Optional[Request] = None) -> list[str]:
     return urls
 
 
+def _server_name() -> str:
+    import socket
+
+    try:
+        return socket.gethostname().strip()
+    except OSError:
+        return ""
+
+
 def _firewall_status() -> dict:
     path = user_data_dir().parent / "firewall.json"
     if not path.is_file():
@@ -309,6 +354,7 @@ async def connect_info(request: Request):
         "ws_urls": _store_ws_urls(request),
         "same_network": not remote_ready,
         "remote_ready": remote_ready,
+        "server_name": _server_name(),
         "firewall_allowed": firewall["allowed"],
         "firewall_detail": firewall["detail"],
     }
@@ -344,6 +390,7 @@ async def remote_session():
 async def register(username: str, email: str, password: str):
     """Register a new user"""
     try:
+        _sync_store()
         user = security_manager.register_user(username, email, password)
         return {
             "status": "success",
@@ -359,6 +406,7 @@ async def register(username: str, email: str, password: str):
 async def login(username: str, password: str, totp_code: str = None):
     """Login user"""
     try:
+        _sync_store()
         user, tokens = security_manager.login_user(username, password, totp_code)
         return {
             "status": "success",
@@ -410,6 +458,9 @@ async def register_device(device_name: str, os: str, authorization: str = Header
     """Register a new device"""
     try:
         user_id = _current_user_id(authorization)
+        device_name = device_name.strip()
+        if not device_name:
+            raise HTTPException(status_code=400, detail="Escribe el nombre de la sucursal.")
         
         device_id = f"device_{secrets.token_hex(4)}"
         device_token = security_manager.create_device_token(device_id, user_id)
@@ -456,11 +507,12 @@ async def list_devices(authorization: str = Header(None)):
     """List all devices"""
     try:
         user_id = _current_user_id(authorization)
+        _sync_store()
         
         devices = [
             _device_payload(dev_id, device_info)
             for dev_id, device_info in connected_devices.items()
-            if device_info['user_id'] == user_id
+            if device_info.get('user_id') == user_id
         ]
         devices.sort(
             key=lambda item: (item.get("device_name") or "").lower()
@@ -511,6 +563,8 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str, token: Option
     """
     try:
         # Verify device exists
+        if device_id not in connected_devices:
+            _sync_store()
         if device_id not in connected_devices:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
@@ -916,6 +970,8 @@ async def refresh_session(refresh_token: str):
         payload = security_manager.verify_token(refresh_token)
         if payload.get("type") != "refresh":
             raise ValueError("Refresh token required")
+        if not _known_user(payload.get("sub")):
+            raise ValueError("Invalid token")
         access_token = security_manager.create_access_token(payload["sub"])
         return {"status": "success", "access_token": access_token}
     except ValueError as exc:
