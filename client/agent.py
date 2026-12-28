@@ -12,6 +12,7 @@ import logging
 import base64
 import subprocess
 import platform
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict
@@ -27,6 +28,11 @@ from urllib.parse import quote
 from dotenv import load_dotenv
 
 from remote_input import RemoteInput
+
+try:
+    import discovery
+except ImportError:
+    discovery = None
 
 # Load environment variables
 load_dotenv()
@@ -66,6 +72,11 @@ class RemoteAgent:
         self.device_id = device_id
         self.device_name = device_name
         self.device_token = device_token
+        self.server_code = os.getenv("SERVER_CODE", "").strip()
+        self._discovered_at = 0.0
+        remembered = load_last_server(device_id) if self.server_code else ""
+        if remembered:
+            self._prefer(remembered)
         
         self.websocket = None
         self.connected = False
@@ -122,6 +133,29 @@ class RemoteAgent:
         except Exception as exc:
             logger.debug(f"Monitor size unavailable: {exc}")
     
+    def _prefer(self, url: str) -> None:
+        url = url.rstrip("/")
+        self.server_urls = [url] + [item for item in self.server_urls if item != url]
+
+    async def discover_server(self) -> str:
+        """Look up the panel's current public address."""
+        if not self.server_code or discovery is None:
+            return ""
+        now = time.monotonic()
+        if self._discovered_at and now - self._discovered_at < 20:
+            return ""
+        self._discovered_at = now
+        try:
+            found = await asyncio.to_thread(discovery.find_address, self.server_code)
+        except Exception as exc:
+            logger.warning(f"Server lookup failed: {exc}")
+            return ""
+        if not found:
+            return ""
+        url = discovery.websocket_address(found)
+        self._prefer(url)
+        return url
+
     async def connect(self) -> bool:
         """
         Connect to server
@@ -141,7 +175,12 @@ class RemoteAgent:
             self._session = aiohttp.ClientSession(connector=connector)
             
             last_error = None
-            for base in self.server_urls:
+            pending = list(self.server_urls)
+            tried: list[str] = []
+            looked_up = False
+            while pending:
+                base = pending.pop(0)
+                tried.append(base)
                 ws_url = f"{base.rstrip('/')}/{self.device_id}?token={quote(self.device_token, safe='')}"
                 logger.info(f"Connecting to {ws_url}")
                 write_connection_status(f"Conectando a {base}")
@@ -151,6 +190,9 @@ class RemoteAgent:
                         timeout=12,
                     )
                     self.server_url = base
+                    self._prefer(base)
+                    if self.server_code:
+                        save_last_server(self.device_id, base)
                     self.connected = True
                     self.reconnect_attempts = 0
                     logger.info(f"Connected to server as {self.device_id}")
@@ -161,6 +203,11 @@ class RemoteAgent:
                     last_error = exc
                     logger.error(f"Connection failed for {base}: {exc}")
                     self.connected = False
+                    if not looked_up:
+                        looked_up = True
+                        found = await self.discover_server()
+                        if found and found not in tried:
+                            pending = [found] + [item for item in pending if item != found]
             if last_error is not None:
                 write_connection_status(
                     "No se pudo conectar al panel. "
@@ -541,6 +588,28 @@ def status_path() -> Path:
     except OSError:
         return Path("agent-status.txt")
     return base / "agent-status.txt"
+
+
+def _last_server_path() -> Path:
+    return status_path().with_name("agent-server.json")
+
+
+def load_last_server(device_id: str) -> str:
+    try:
+        saved = json.loads(_last_server_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(saved, dict) or saved.get("device_id") != device_id:
+        return ""
+    url = saved.get("url")
+    return url if isinstance(url, str) and url.startswith(("ws://", "wss://")) else ""
+
+
+def save_last_server(device_id: str, url: str) -> None:
+    try:
+        _last_server_path().write_text(json.dumps({"device_id": device_id, "url": url}), encoding="utf-8")
+    except OSError:
+        return
 
 
 def write_connection_status(text: str) -> None:

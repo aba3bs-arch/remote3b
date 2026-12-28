@@ -207,7 +207,7 @@ function render() {
           <div class="status-actions">
             <button class="connect-small" type="button" ${device.is_online ? "" : "disabled"}>Connect</button>
             <span class="status ${device.is_online ? "online" : "offline"}">${status}</span>
-            ${device.is_online ? "" : '<button class="connect-small installer-small" type="button">Instalador</button>'}
+            ${device.is_online ? "" : '<button class="connect-small installer-small" type="button" title="Descarga el instalador y abrelo en esa PC para volver a conectarla">Instalador</button>'}
           </div>
         </td>
         <td>${escapeHtml(relativeAccessed(device.last_accessed || device.last_seen))}</td>
@@ -256,7 +256,7 @@ function renderEmptyState() {
   } else {
     const who = state.username ? `El usuario ${state.username}` : "Este usuario";
     const where = state.serverName ? ` en el servidor ${state.serverName}` : "";
-    text.textContent = `${who} no tiene sucursales registradas${where}. Pulsa Agregar equipo / Descargar, o entra con el usuario que las registro.`;
+    text.textContent = `${who} no tiene sucursales registradas${where}. Pulsa Agregar equipo / Descargar para registrar una, o entra con el usuario que las registro. Si las registraste en otra computadora, abre AM-CONNECT.exe como visor con el codigo de esa computadora.`;
     action = ["Cambiar de usuario", openAccountDialog];
   }
   if (action) {
@@ -273,7 +273,9 @@ function renderEmptyState() {
 function describeSession() {
   const who = state.username ? `Sesion de ${state.username}` : "Sesion activa";
   const where = state.serverName ? ` en ${state.serverName}` : "";
-  dataSource.textContent = `${who}${where}. Sucursales registradas: ${state.devices.length}.`;
+  const online = state.devices.filter((device) => device.is_online).length;
+  const hint = state.devices.length > online ? " Si una sigue Offline, pulsa Instalador y abre ese archivo en la tienda." : "";
+  dataSource.textContent = `${who}${where}. Sucursales registradas: ${state.devices.length}. En linea: ${online}.${hint}`;
 }
 
 function openRemoteSession(device) {
@@ -552,18 +554,28 @@ function showView(name) {
 }
 
 let publicPanelUrl = "";
+let serverCode = "";
+let holdStoreAddressUntil = 0;
 
 async function loadConnectInfo() {
   const storeAddress = document.querySelector("#storeAddress");
   const copyPublicUrlButton = document.querySelector("#copyPublicUrlButton");
   try {
     const info = await apiRequest("/api/connect-info");
+    serverCode = info.server_code || "";
+    const copyServerCodeButton = document.querySelector("#copyServerCodeButton");
+    if (copyServerCodeButton) {
+      copyServerCodeButton.hidden = !serverCode;
+    }
     if (info.server_name && info.server_name !== state.serverName) {
       state.serverName = info.server_name;
       if (state.usingApi && !state.loadError) {
         describeSession();
         render();
       }
+    }
+    if (Date.now() < holdStoreAddressUntil) {
+      return;
     }
     if (info.remote_ready && info.public_url) {
       publicPanelUrl = info.public_url;
@@ -745,6 +757,19 @@ document.querySelector("#copyPublicUrlButton")?.addEventListener("click", async 
   }
   await navigator.clipboard.writeText(publicPanelUrl);
   document.querySelector("#storeAddress").textContent = `Direccion copiada: ${publicPanelUrl}`;
+});
+
+document.querySelector("#copyServerCodeButton")?.addEventListener("click", async () => {
+  if (!serverCode) {
+    return;
+  }
+  holdStoreAddressUntil = Date.now() + 30000;
+  try {
+    await navigator.clipboard.writeText(serverCode);
+    document.querySelector("#storeAddress").textContent = `Codigo de visor copiado: ${serverCode}`;
+  } catch (_error) {
+    document.querySelector("#storeAddress").textContent = `Codigo de visor: ${serverCode}`;
+  }
 });
 
 window.addEventListener("storage", (event) => {

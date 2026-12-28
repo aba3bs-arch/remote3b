@@ -14,6 +14,7 @@ def build_windows_installer(
     device_id: str,
     device_token: str,
     device_name: str,
+    server_code: str = "",
 ) -> str:
     api_url = api_url.rstrip("/")
     ws_url = ws_url.rstrip("/")
@@ -37,10 +38,12 @@ SERVER_URL=$WsUrl
 DEVICE_ID=$DeviceId
 DEVICE_TOKEN=$DeviceToken
 DEVICE_NAME=$DeviceName
+SERVER_CODE={escape_ps(server_code)}
 AM_CONNECT_UPLOAD_DIR=client/downloads
 "@ | Set-Content -Path (Join-Path $InstallDir ".env") -Encoding UTF8
 
 $ExePath = Join-Path $InstallDir "AM-CONNECT-Agent.exe"
+Get-Process -Name "AM-CONNECT-Agent" -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq $ExePath }} | Stop-Process -Force -ErrorAction SilentlyContinue
 $usedExe = $false
 try {{
     Write-Host "Descargando AM-CONNECT-Agent.exe..."
@@ -76,12 +79,13 @@ Start-Process -FilePath `"$ExePath`" -WorkingDirectory `"$InstallDir`"
     New-Item -ItemType Directory -Path (Join-Path $InstallDir "client") -Force | Out-Null
     Invoke-WebRequest -Uri "$ApiUrl/install/agent.py" -OutFile (Join-Path $InstallDir "client\\agent.py")
     Invoke-WebRequest -Uri "$ApiUrl/install/remote_input.py" -OutFile (Join-Path $InstallDir "client\\remote_input.py")
+    Invoke-WebRequest -Uri "$ApiUrl/install/discovery.py" -OutFile (Join-Path $InstallDir "client\\discovery.py")
     Set-Location $InstallDir
     & $Python -m venv .venv
     $VenvPython = Join-Path $InstallDir ".venv\\Scripts\\python.exe"
     $VenvPip = Join-Path $InstallDir ".venv\\Scripts\\pip.exe"
     & $VenvPython -m pip install --upgrade pip
-    & $VenvPip install aiohttp psutil mss pillow python-dotenv pynput
+    & $VenvPip install aiohttp psutil mss pillow python-dotenv pynput cryptography
 @"
 Set-Location `"$InstallDir`"
 & `"$VenvPython`" `"client\\agent.py`"

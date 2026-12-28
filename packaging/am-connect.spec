@@ -18,6 +18,7 @@ if bundled_tunnel.exists():
     datas.append((str(bundled_tunnel), "."))
 
 hiddenimports = [
+    "discovery",
     "main",
     "security",
     "store",
@@ -61,7 +62,7 @@ hiddenimports = [
 
 a = Analysis(
     [str(root / "desktop" / "am_connect_app.py")],
-    pathex=[str(root / "server"), str(root / "desktop"), str(root)],
+    pathex=[str(root / "server"), str(root / "desktop"), str(root / "client"), str(root)],
     binaries=[],
     datas=datas,
     hiddenimports=hiddenimports,

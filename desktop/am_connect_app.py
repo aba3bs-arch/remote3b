@@ -150,6 +150,30 @@ def acquire_instance_lock() -> bool:
     return True
 
 
+def _get_json(url: str, timeout: float) -> dict:
+    request = urllib.request.Request(url, headers={"User-Agent": "AM-CONNECT"})
+    try:
+        if _loopback(url):
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            opened = opener.open(request, timeout=timeout)
+        else:
+            opened = urllib.request.urlopen(request, timeout=timeout)
+        with opened as response:
+            payload = json.loads(response.read().decode("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _discovery():
+    folder = str(runtime_root() / "client")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    import discovery
+
+    return discovery
+
+
 def is_panel_running(base_url: str, timeout: float = 3.0) -> bool:
     request = urllib.request.Request(
         base_url.rstrip("/") + "/health",
@@ -198,9 +222,12 @@ def load_mode() -> dict:
     return payload if isinstance(payload, dict) else {}
 
 
-def save_mode(mode: str, viewer_url: str = "") -> None:
+def save_mode(mode: str, viewer_url: str = "", viewer_code: str = "") -> None:
     previous = load_mode()
     payload = {"mode": mode, "viewer_url": viewer_url or previous.get("viewer_url", "")}
+    code = viewer_code if viewer_url else previous.get("viewer_code", "")
+    if code:
+        payload["viewer_code"] = code
     try:
         mode_path().write_text(json.dumps(payload), encoding="utf-8")
     except OSError:
@@ -221,6 +248,25 @@ def normalize_viewer_url(value: str) -> str:
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or " " in parsed.netloc:
         return ""
     return f"{parsed.scheme}://{parsed.netloc}"
+
+
+def resolve_viewer(value: str) -> tuple[str, str]:
+    """Return (address, server code) for a pasted address or fixed server code."""
+    discovery = _discovery()
+    text = (value or "").strip()
+    key = discovery.decode_code(text)
+    if key is not None:
+        code = discovery.encode_code(key)
+        url = discovery.find_address(code)
+        if url and is_panel_running(url, timeout=10):
+            return url, code
+        return "", code
+    url = normalize_viewer_url(text)
+    if not url or not is_panel_running(url, timeout=10):
+        return "", ""
+    info = _get_json(url + "/api/connect-info", 10)
+    code = info.get("server_code") or ""
+    return url, code if discovery.decode_code(code) else ""
 
 
 def choose_mode() -> str:
@@ -256,27 +302,28 @@ def choose_mode() -> str:
 
     viewer = tk.LabelFrame(window, text="Entrar como visor", padx=12, pady=10)
     viewer.pack(fill="x", padx=24)
-    tk.Label(viewer, text="Pega la direccion que muestra el servidor principal:").pack(anchor="w")
+    tk.Label(viewer, text="Pega el codigo fijo (AMC-...) o la direccion del servidor principal:").pack(anchor="w")
     address = tk.Entry(viewer)
-    address.insert(0, saved.get("viewer_url", ""))
+    address.insert(0, saved.get("viewer_code") or saved.get("viewer_url", ""))
     address.pack(fill="x", pady=6)
     message = tk.Label(viewer, text="", fg="#a33", wraplength=470)
 
     def open_viewer(_event=None) -> None:
-        url = normalize_viewer_url(address.get())
-        if not url:
-            message.config(text="Escribe la direccion del servidor principal.")
+        value = address.get().strip()
+        if not _discovery().decode_code(value) and not normalize_viewer_url(value):
+            message.config(text="Escribe el codigo o la direccion del servidor principal.", fg="#a33")
             return
         message.config(text="Buscando el servidor principal...", fg="#333")
         window.update()
-        if not is_panel_running(url, timeout=10):
+        url, code = resolve_viewer(value)
+        if not url:
             message.config(
-                text="Esa direccion no abre AM-CONNECT. Revisa que el servidor principal siga abierto y copia su direccion actual.",
+                text="No se encontro el servidor principal. Revisa que siga abierto y copia su codigo o su direccion actual.",
                 fg="#a33",
             )
             return
         choice["mode"] = "viewer"
-        save_mode("viewer", url)
+        save_mode("viewer", url, code)
         webbrowser.open(url)
         window.destroy()
 
@@ -356,7 +403,8 @@ def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
 
     window = tk.Tk()
     window.title("AM-CONNECT")
-    window.geometry("580x340")
+    window.geometry("620x400")
+    server_code = os.environ.get("AM_CONNECT_SERVER_CODE", "")
     window.resizable(False, False)
     state = {"remote_url": remote_url, "store_url": store_url}
     status = tk.Label(window, text="", justify="center", wraplength=520)
@@ -375,7 +423,8 @@ def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
                 f"Panel en esta PC: {panel_url}\n"
                 f"{remote_line}"
                 f"Las tiendas se conectan a: {state['store_url']}\n"
-                "Desde otra computadora entra como visor con esa direccion y tu mismo usuario.\n"
+                + (f"Codigo fijo para entrar como visor: {server_code}\n" if server_code else "")
+                + "Desde otra computadora entra como visor con ese codigo y tu mismo usuario.\n"
                 "Deja esta ventana abierta."
             )
         )
@@ -417,7 +466,7 @@ def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
     tk.Button(
         buttons,
         text="Abrir panel",
-        command=lambda: webbrowser.open(state["remote_url"] or panel_url),
+        command=lambda: webbrowser.open(panel_url),
         width=16,
         height=2,
     ).pack(side="left", padx=6)
@@ -428,6 +477,13 @@ def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
         width=16,
         height=2,
     ).pack(side="left", padx=6)
+    def copy_server_code() -> None:
+        window.clipboard_clear()
+        window.clipboard_append(server_code)
+        window.update()
+
+    if server_code:
+        tk.Button(buttons, text="Copiar codigo", command=copy_server_code, width=16, height=2).pack(side="left", padx=6)
     window.after(20000, watch_remote_url)
     def close_panel() -> None:
         try:
@@ -458,6 +514,67 @@ def open_remote_access(port: int) -> str:
     except Exception as exc:
         write_log(f"No se pudo abrir el acceso publico: {exc}")
         return ""
+
+
+def start_announcing() -> None:
+    """Publish this server's address so stores and viewers find it after a restart."""
+    if os.getenv("AM_CONNECT_NO_TUNNEL") == "1":
+        return
+    try:
+        server_main = sys.modules.get("main")
+        if server_main is None:
+            return
+        identity = server_main.server_identity
+        os.environ["AM_CONNECT_SERVER_CODE"] = identity.code
+        _discovery().Announcer(identity, lambda: os.environ.get("PUBLIC_URL", "")).start()
+    except Exception as exc:
+        write_log(f"No se pudo anunciar la direccion del servidor: {exc}")
+
+
+def is_outdated_panel(base_url: str) -> bool:
+    return not _get_json(base_url.rstrip("/") + "/health", 3.0).get("build")
+
+
+def close_outdated_panel(base_url: str) -> bool:
+    """Ask before replacing an older AM-CONNECT that is still open."""
+    import tkinter as tk
+    from tkinter import messagebox
+
+    root = tk.Tk()
+    root.withdraw()
+    replace = messagebox.askyesno(
+        "AM-CONNECT",
+        "Hay una version anterior de AM-CONNECT abierta en esta PC.\n\n"
+        "Quieres cerrarla y abrir esta version nueva? Tus sucursales guardadas se conservan.",
+        parent=root,
+    )
+    root.destroy()
+    if not replace:
+        return False
+    import subprocess
+
+    port = urlparse(base_url).port
+    if os.name != "nt" or not port:
+        return False
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        output = subprocess.check_output(["netstat", "-ano", "-p", "TCP"], text=True, errors="ignore", creationflags=flags)
+        pids = {
+            parts[-1]
+            for parts in (line.split() for line in output.splitlines())
+            if len(parts) >= 5 and parts[1].endswith(f":{port}") and parts[2] in {"0.0.0.0:0", "[::]:0"}
+        }
+        for pid in pids:
+            if pid.isdigit() and int(pid) != os.getpid():
+                subprocess.run(["taskkill", "/F", "/T", "/PID", pid], capture_output=True, creationflags=flags)
+    except (OSError, subprocess.SubprocessError) as exc:
+        write_log(f"No se pudo cerrar la version anterior: {exc}")
+        return False
+    for _ in range(20):
+        if not _port_open("127.0.0.1", port):
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def _store_url(root: Path, port: int) -> str:
@@ -500,6 +617,8 @@ def main() -> None:
 
     if not headless and "--server" not in sys.argv:
         existing = running_panel_url()
+        if existing and is_outdated_panel(existing) and close_outdated_panel(existing):
+            existing = ""
         if existing:
             write_log(f"AM-CONNECT ya estaba abierto en {existing}")
             webbrowser.open(existing)
@@ -576,6 +695,7 @@ def main() -> None:
                 time.sleep(0.2)
             splash.destroy()
             remote_url = remote_box["url"]
+            start_announcing()
             store_url = remote_url or _store_url(root, port)
             webbrowser.open(public_url)
             show_window(public_url, store_url, remote_url)

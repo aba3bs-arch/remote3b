@@ -9,6 +9,8 @@ import json
 import asyncio
 import logging
 import secrets
+import sys
+import time
 import base64
 from datetime import datetime
 from typing import Dict, Optional, Set
@@ -84,6 +86,14 @@ DATA_DIR = user_data_dir()
 app_store = AppStore(DATA_DIR / "am_connect.json")
 connection_manager = ConnectionManager()
 security_manager = SecurityManager(store=app_store)
+
+_client_dir = str(runtime_root() / "client")
+if _client_dir not in sys.path:
+    sys.path.append(_client_dir)
+import discovery  # noqa: E402
+
+PANEL_BUILD = "2026.12.28"
+server_identity = discovery.ServerIdentity.load(DATA_DIR)
 
 # Store connected devices (runtime overlay on persisted records)
 connected_devices: Dict[str, dict] = {}
@@ -254,7 +264,7 @@ def _store_ws_urls(request: Optional[Request] = None) -> list[str]:
     # Keep local addresses as fallback when the public tunnel is down
     # and the store is on the same network.
     lan_port = os.getenv("PORT", port or "8000")
-    for ip in list_lan_ips():
+    for ip in _cached_lan_ips():
         add(f"ws://{ip}:{lan_port}/ws")
     try:
         import socket
@@ -266,6 +276,17 @@ def _store_ws_urls(request: Optional[Request] = None) -> list[str]:
         add(f"ws://{hostname}:{lan_port}/ws")
     add(f"ws://127.0.0.1:{lan_port}/ws")
     return urls
+
+
+_lan_cache: dict = {"at": 0.0, "source": None, "ips": []}
+
+
+def _cached_lan_ips() -> list[str]:
+    """Listing adapters runs ipconfig on Windows; reuse the answer briefly."""
+    now = time.monotonic()
+    if _lan_cache["source"] is not list_lan_ips or now - _lan_cache["at"] > 60:
+        _lan_cache.update(at=now, source=list_lan_ips, ips=list(list_lan_ips()))
+    return list(_lan_cache["ips"])
 
 
 def _server_name() -> str:
@@ -326,7 +347,8 @@ async def health_check():
         "status": "healthy",
         "timestamp": datetime.now().isoformat(),
         "connected_devices": len(connected_devices),
-        "version": "1.0.0"
+        "version": "1.0.0",
+        "build": PANEL_BUILD,
     }
 
 
@@ -355,6 +377,7 @@ async def connect_info(request: Request):
         "same_network": not remote_ready,
         "remote_ready": remote_ready,
         "server_name": _server_name(),
+        "server_code": server_identity.code,
         "firewall_allowed": firewall["allowed"],
         "firewall_detail": firewall["detail"],
     }
@@ -647,7 +670,8 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str, token: Option
                 continue
     
     except WebSocketDisconnect:
-        connection_manager.disconnect(device_id)
+        if not connection_manager.disconnect(device_id, websocket):
+            return
         if device_id in connected_devices:
             connected_devices[device_id]['is_online'] = False
             connected_devices[device_id]['last_seen'] = datetime.now().isoformat()
@@ -663,7 +687,8 @@ async def websocket_endpoint(websocket: WebSocket, device_id: str, token: Option
     
     except Exception as e:
         logger.error(f"WebSocket error for {device_id}: {e}")
-        connection_manager.disconnect(device_id)
+        if not connection_manager.disconnect(device_id, websocket):
+            return
         if device_id in connected_devices:
             connected_devices[device_id]['is_online'] = False
             connected_devices[device_id]['connection_error'] = "Fallo de conexion"
@@ -851,6 +876,7 @@ def _host_config_payload(request: Request, device_id: str, device: dict) -> dict
         "device_id": device_id,
         "device_token": device_token,
         "device_name": device.get("device_name") or device_id,
+        "server_code": server_identity.code,
     }
 
 
@@ -904,6 +930,7 @@ async def download_windows_installer(request: Request, code: str = Query(...)):
         device_id=device_id,
         device_token=device_token,
         device_name=device.get("device_name") or device_id,
+        server_code=server_identity.code,
     )
     return PlainTextResponse(script, media_type="text/plain; charset=utf-8")
 
@@ -946,6 +973,15 @@ async def download_remote_input_script():
     if not script.exists():
         raise HTTPException(status_code=404, detail="Remote input script not found")
     return FileResponse(script, media_type="text/x-python", filename="remote_input.py")
+
+
+@app.get("/install/discovery.py")
+async def download_discovery_script():
+    """Serve the helper that lets a Python agent find this server again."""
+    script = BASE_DIR / "client" / "discovery.py"
+    if not script.exists():
+        raise HTTPException(status_code=404, detail="Discovery script not found")
+    return FileResponse(script, media_type="text/x-python", filename="discovery.py")
 
 
 @app.get("/api/me")
