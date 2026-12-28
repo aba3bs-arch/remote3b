@@ -66,3 +66,28 @@ def test_uvicorn_starts_when_stdio_was_missing(monkeypatch, tmp_path):
         use_colors=False,
     )
     assert config.use_colors is False
+
+
+def test_viewer_address_is_normalized():
+    assert launcher.normalize_viewer_url(" tiendas.trycloudflare.com/dashboard ") == "https://tiendas.trycloudflare.com"
+    assert launcher.normalize_viewer_url("http://192.168.1.10:8000/") == "http://192.168.1.10:8000"
+    assert launcher.normalize_viewer_url("") == ""
+    assert launcher.normalize_viewer_url("ftp://example.com") == ""
+
+
+def test_launcher_remembers_the_viewer_address(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    launcher.save_mode("viewer", "https://tiendas.trycloudflare.com")
+    launcher.save_mode("server")
+    assert launcher.load_mode() == {"mode": "server", "viewer_url": "https://tiendas.trycloudflare.com"}
+
+
+def test_only_one_panel_server_runs_on_this_pc(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    assert launcher.acquire_instance_lock()
+    held = launcher._instance_lock
+    try:
+        assert not launcher.acquire_instance_lock()
+    finally:
+        held.close()
+        launcher._instance_lock = None

@@ -302,3 +302,53 @@ def test_offline_screenshot_returns_503():
     device_id = created.json()["device_id"]
     response = client.post(f"/api/devices/{device_id}/screenshot", headers=headers)
     assert response.status_code == 503
+
+
+def test_branches_survive_a_new_login_and_a_restart():
+    from store import AppStore
+
+    headers = _auth_headers()
+    created = client.post(
+        "/api/devices/register",
+        params={"device_name": "Sucursal Persistente", "os": "Windows"},
+        headers=headers,
+    )
+    device_id = created.json()["device_id"]
+
+    again = client.post("/api/auth/login", params={"username": " TiendaAdmin ", "password": "Secure@12345"})
+    assert again.status_code == 200, again.text
+    new_headers = {"Authorization": f"Bearer {again.json()['access_token']}"}
+
+    main.connected_devices.clear()
+    listing = client.get("/api/devices", headers=new_headers)
+    assert device_id in [item["device_id"] for item in listing.json()["devices"]]
+
+    restarted = AppStore(main.app_store.path)
+    assert restarted.devices()[device_id]["device_name"] == "Sucursal Persistente"
+
+
+def test_duplicate_user_with_other_case_is_rejected():
+    _auth_headers()
+    response = client.post(
+        "/api/auth/register",
+        params={"username": "TIENDAADMIN", "email": "otro@3b.test", "password": "Secure@12345"},
+    )
+    assert response.status_code == 400
+
+
+def test_token_for_unknown_user_asks_to_login_again():
+    token = main.security_manager.create_access_token("missing-user")
+    response = client.post(
+        "/api/devices/register",
+        params={"device_name": "Huerfana", "os": "Windows"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 401
+    assert response.json()["message"] == "Invalid token"
+
+
+def test_panel_has_no_sample_branches():
+    script = client.get("/assets/app.js")
+    assert script.status_code == 200
+    assert "sampleDevices" not in script.text
+    assert script.headers["cache-control"] == "no-cache"

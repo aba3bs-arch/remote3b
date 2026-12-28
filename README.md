@@ -5,7 +5,7 @@
 ## Como abrir la app
 
 1. En GitHub, abre **Actions → Build Windows executables** de la rama o del PR, espera a que termine en verde y descarga el artefacto `am-connect-windows`.
-2. Extrae el zip. En tu PC, doble clic en **AM-CONNECT.exe**. Se abre el panel en el navegador. **No cierres esa ventana.**
+2. Extrae el zip. En la PC que sera el servidor principal, doble clic en **AM-CONNECT.exe** y elige **Abrir como servidor principal en esta PC**. Se abre el panel en el navegador. **No cierres esa ventana.**
 3. Si arrancas con Python, abre **http://127.0.0.1:8000** (HTTP, no HTTPS).
 4. Si Windows Firewall pregunta, permite AM-CONNECT en redes privadas.
 
@@ -18,6 +18,8 @@ En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. C
 3. Pulsa **Agregar equipo / Descargar** y nombra la sucursal (`3B7 Del Valle`, `3B6 Soli`, etc.). Si el panel dice que la sesion expiro, inicia sesion otra vez.
 4. Descarga el instalador y, en la PC de esa tienda, abre **Instalar AM-CONNECT.exe**. El host se conecta al panel, queda instalado y se inicia con Windows.
 5. Cuando el equipo diga Online, pulsa **Connect** para ver la pantalla y usar mouse y teclado.
+6. Para entrar desde otra computadora, abre la direccion publica del servidor principal en el navegador, o abre **AM-CONNECT.exe** y usa **Entrar como visor**. Inicia sesion con el mismo usuario que registro las sucursales.
+7. Si una sucursal registrada queda Offline porque cambio la direccion, pulsa **Instalador** en esa fila y abre el archivo nuevo en la tienda.
 
 Solo instala el agente en equipos de 3B o con permiso explicito del dueno.
 

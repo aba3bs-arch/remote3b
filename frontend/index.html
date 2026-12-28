@@ -15,7 +15,7 @@
         <span class="plan-pill">Always-ON · 3B</span>
         <button id="addComputerButton" class="top-action primary" type="button">Agregar equipo / Descargar</button>
         <div class="language">ES ▾</div>
-        <button id="accountButton" class="avatar" type="button" aria-label="Cuenta">A</button>
+        <button id="accountButton" class="avatar" type="button" aria-label="Cuenta">?</button>
       </header>
 
       <aside class="sidebar" aria-label="Navegacion principal">
@@ -38,7 +38,7 @@
             <span>Computadoras usadas:</span>
             <strong id="usedCount">0</strong>
           </div>
-          <button id="tokenButton" class="computer-filter" type="button">Computadoras ▾</button>
+          <button id="tokenButton" class="computer-filter" type="button">Iniciar sesion</button>
           <label class="search-box" aria-label="Buscar computadoras">
             <input id="searchInput" type="search" placeholder="Buscar" />
           </label>
@@ -110,7 +110,8 @@
     <dialog id="tokenDialog">
       <form id="authForm" class="dialog-card">
         <h2>Iniciar sesion</h2>
-        <p class="muted">Crea una cuenta gratis. No hay suscripcion.</p>
+        <p id="accountStatus" class="account-status" hidden></p>
+        <p class="muted">Entra con el mismo usuario con el que registraste tus sucursales. Cada usuario ve solo las sucursales que registro.</p>
         <label>
           Usuario
           <input id="usernameInput" type="text" autocomplete="username" placeholder="admin" />
@@ -139,10 +140,11 @@
             Token Bearer (opcional)
             <textarea id="tokenInput" rows="3" placeholder="eyJ..."></textarea>
           </label>
+          <button id="saveTokenButton" class="outline-button" type="button">Guardar token</button>
         </details>
         <div class="dialog-actions">
-          <button id="cancelAuthButton" class="outline-button" type="button">Cancelar</button>
-          <button id="saveTokenButton" class="primary-action" type="button">Guardar y cargar</button>
+          <button id="logoutButton" class="outline-button" type="button" hidden>Cerrar sesion</button>
+          <button id="cancelAuthButton" class="outline-button" type="button">Cerrar</button>
         </div>
       </form>
     </dialog>
@@ -182,12 +184,12 @@
         <h2>Como abrir AM-CONNECT</h2>
         <ol class="help-steps">
           <li>En tu PC, abre <strong>AM-CONNECT.exe</strong> y deja la ventana abierta. El panel muestra la direccion para entrar desde cualquier red o pais.</li>
-          <li>Crea usuario e inicia sesion. Enter inicia sesion.</li>
+          <li>Crea usuario e inicia sesion. Enter inicia sesion. Desde otra computadora abre esa misma direccion y entra con el mismo usuario para ver tus sucursales.</li>
           <li>Pulsa <strong>Agregar equipo / Descargar</strong>, nombra la sucursal y descarga el instalador.</li>
           <li>Copia <strong>Instalar AM-CONNECT.exe</strong> a la otra PC y abrelo. El instalador ya sabe como conectarse a este panel, aunque la tienda este en otra red.</li>
           <li>Cuando diga Online, pulsa <strong>Connect</strong>. Nadie en la tienda tiene que aceptar.</li>
         </ol>
-        <p class="muted">Deja la ventana de AM-CONNECT abierta en la PC del panel. Si reinicias esa PC, la direccion publica puede cambiar: descarga otra vez el instalador.</p>
+        <p class="muted">Deja la ventana de AM-CONNECT abierta en la PC del panel. Si reinicias esa PC, la direccion publica puede cambiar: pulsa Instalador en la sucursal y abre ese archivo en la tienda.</p>
         <div class="dialog-actions">
           <button value="cancel" class="primary-action" type="submit">Entendido</button>
         </div>

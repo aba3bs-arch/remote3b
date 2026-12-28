@@ -101,6 +101,21 @@ class SecurityManager:
         return True, "Password is strong"
     
     # ===== USER MANAGEMENT =====
+
+    def user_by_id(self, user_id: Optional[str]) -> Optional[Dict]:
+        if not user_id:
+            return None
+        return next((user for user in self.users.values() if user.get('id') == user_id), None)
+
+    def find_user(self, username: str) -> Optional[Dict]:
+        """Find a user by name, ignoring surrounding spaces and letter case."""
+        name = (username or '').strip()
+        if username in self.users:
+            return self.users[username]
+        if name in self.users:
+            return self.users[name]
+        matches = [user for key, user in self.users.items() if key.strip().casefold() == name.casefold()]
+        return matches[0] if len(matches) == 1 else None
     
     def register_user(self, username: str, email: str, password: str) -> Dict:
         """
@@ -118,10 +133,14 @@ class SecurityManager:
             ValueError: If validation fails
         """
         # Validate inputs
-        if username in self.users:
+        username = username.strip()
+        email = email.strip()
+        if not username:
+            raise ValueError("Escribe un usuario.")
+        if any(key.strip().casefold() == username.casefold() for key in self.users):
             raise ValueError("Username already exists")
         
-        if any(u['email'] == email for u in self.users.values()):
+        if any((u.get('email') or '').casefold() == email.casefold() for u in self.users.values()):
             raise ValueError("Email already registered")
         
         # Validate password strength
@@ -162,10 +181,9 @@ class SecurityManager:
             ValueError: If authentication fails
         """
         # Find user
-        if username not in self.users:
+        user = self.find_user(username)
+        if user is None:
             raise ValueError("Invalid username or password")
-        
-        user = self.users[username]
         
         # Verify password
         if not self.verify_password(password, user['password_hash']):
