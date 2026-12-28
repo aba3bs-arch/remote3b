@@ -403,7 +403,7 @@ def show_window(panel_url: str, store_url: str, remote_url: str = "") -> None:
 
     window = tk.Tk()
     window.title("AM-CONNECT")
-    window.geometry("620x400")
+    window.geometry("640x440")
     server_code = os.environ.get("AM_CONNECT_SERVER_CODE", "")
     window.resizable(False, False)
     state = {"remote_url": remote_url, "store_url": store_url}
@@ -532,7 +532,8 @@ def start_announcing() -> None:
 
 
 def is_outdated_panel(base_url: str) -> bool:
-    return not _get_json(base_url.rstrip("/") + "/health", 3.0).get("build")
+    health = _get_json(base_url.rstrip("/") + "/health", 3.0)
+    return health.get("status") == "healthy" and not health.get("build")
 
 
 def close_outdated_panel(base_url: str) -> bool:
