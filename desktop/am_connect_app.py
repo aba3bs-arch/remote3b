@@ -231,7 +231,7 @@ def choose_mode() -> str:
     choice = {"mode": ""}
     window = tk.Tk()
     window.title("AM-CONNECT")
-    window.geometry("560x380")
+    window.geometry("560x420")
     window.resizable(False, False)
 
     tk.Label(window, text="AM-CONNECT", font=("Segoe UI", 16, "bold")).pack(pady=(16, 6))
