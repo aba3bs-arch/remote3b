@@ -352,3 +352,23 @@ def test_panel_has_no_sample_branches():
     assert script.status_code == 200
     assert "sampleDevices" not in script.text
     assert script.headers["cache-control"] == "no-cache"
+
+
+def test_old_connection_does_not_drop_the_new_one():
+    manager = main.ConnectionManager()
+    old, new = object(), object()
+    manager.active_connections["device_x"] = new
+    assert manager.disconnect("device_x", old) is False
+    assert manager.active_connections["device_x"] is new
+    assert manager.disconnect("device_x", new) is True
+
+
+def test_server_code_is_shared_with_hosts():
+    code = client.get("/api/connect-info").json()["server_code"]
+    assert main.discovery.decode_code(code)
+    headers = _auth_headers()
+    device = client.post("/api/devices/register", params={"device_name": "3B9", "os": "Windows"}, headers=headers).json()
+    config = client.get("/install/host-config", params={"code": device["install_code"]}).json()
+    assert config["server_code"] == code
+    script = client.get("/install/windows.ps1", params={"code": device["install_code"]}).text
+    assert f"SERVER_CODE={code}" in script

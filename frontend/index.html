@@ -48,6 +48,7 @@
           <p id="dataSource">Inicia sesion para ver las computadoras de tus tiendas.</p>
           <p id="storeAddress">Descarga el instalador y abrelo en la otra PC. Esa PC se conecta a este panel.</p>
           <button id="copyPublicUrlButton" class="outline-button" type="button" hidden>Copiar direccion</button>
+          <button id="copyServerCodeButton" class="outline-button" type="button" hidden title="Codigo fijo para entrar como visor desde otra computadora">Copiar codigo de visor</button>
           <span>Solo equipos de 3B o con permiso explicito.</span>
         </section>
 
@@ -184,12 +185,12 @@
         <h2>Como abrir AM-CONNECT</h2>
         <ol class="help-steps">
           <li>En tu PC, abre <strong>AM-CONNECT.exe</strong> y deja la ventana abierta. El panel muestra la direccion para entrar desde cualquier red o pais.</li>
-          <li>Crea usuario e inicia sesion. Enter inicia sesion. Desde otra computadora abre esa misma direccion y entra con el mismo usuario para ver tus sucursales.</li>
+          <li>Crea usuario e inicia sesion. Enter inicia sesion. Desde otra computadora abre <strong>AM-CONNECT.exe</strong>, pega el codigo de visor en <strong>Entrar como visor</strong> y entra con el mismo usuario.</li>
           <li>Pulsa <strong>Agregar equipo / Descargar</strong>, nombra la sucursal y descarga el instalador.</li>
           <li>Copia <strong>Instalar AM-CONNECT.exe</strong> a la otra PC y abrelo. El instalador ya sabe como conectarse a este panel, aunque la tienda este en otra red.</li>
           <li>Cuando diga Online, pulsa <strong>Connect</strong>. Nadie en la tienda tiene que aceptar.</li>
         </ol>
-        <p class="muted">Deja la ventana de AM-CONNECT abierta en la PC del panel. Si reinicias esa PC, la direccion publica puede cambiar: pulsa Instalador en la sucursal y abre ese archivo en la tienda.</p>
+        <p class="muted">Deja la ventana de AM-CONNECT abierta en la PC del panel. Las sucursales instaladas con esta version se reconectan solas si reinicias el panel. Si una sucursal sigue Offline, pulsa Instalador y abre ese archivo una vez en la tienda.</p>
         <div class="dialog-actions">
           <button value="cancel" class="primary-action" type="submit">Entendido</button>
         </div>

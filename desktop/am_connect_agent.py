@@ -226,6 +226,7 @@ def apply_config(config: dict) -> None:
     os.environ["DEVICE_ID"] = config["device_id"]
     os.environ["DEVICE_TOKEN"] = config["device_token"]
     os.environ["DEVICE_NAME"] = config.get("device_name") or config["device_id"]
+    os.environ["SERVER_CODE"] = config.get("server_code") or ""
 
 
 def perform_install(config: dict) -> None:

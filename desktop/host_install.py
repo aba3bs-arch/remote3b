@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -92,6 +93,7 @@ def write_agent_env(config: dict, folder: Path | None = None) -> Path:
         f"DEVICE_ID={config['device_id']}",
         f"DEVICE_TOKEN={config['device_token']}",
         f"DEVICE_NAME={config.get('device_name') or config['device_id']}",
+        f"SERVER_CODE={config.get('server_code') or ''}",
         "AM_CONNECT_UPLOAD_DIR=client/downloads",
         "",
     ]
@@ -125,11 +127,41 @@ def fetch_host_config(panel_url: str, install_code: str) -> dict:
     return payload
 
 
+def stop_installed_host(destination: Path) -> None:
+    """Close the host already running from this folder so it can be replaced."""
+    try:
+        import psutil
+    except ImportError:
+        return
+    target = os.path.normcase(str(destination.resolve()))
+    running = []
+    for process in psutil.process_iter(["pid", "exe"]):
+        try:
+            exe = process.info.get("exe")
+            if process.info.get("pid") == os.getpid() or not exe:
+                continue
+            if os.path.normcase(str(Path(exe).resolve())) == target:
+                process.kill()
+                running.append(process)
+        except (psutil.Error, OSError):
+            continue
+    if running:
+        psutil.wait_procs(running, timeout=10)
+
+
 def copy_installer_exe(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     if source.resolve() == destination.resolve():
         return
-    shutil.copy2(source, destination)
+    stop_installed_host(destination)
+    for attempt in range(10):
+        try:
+            shutil.copy2(source, destination)
+            return
+        except PermissionError:
+            if attempt == 9:
+                raise
+            time.sleep(0.5)
 
 
 def create_startup_shortcut(target: Path) -> None:
@@ -156,10 +188,15 @@ def create_startup_shortcut(target: Path) -> None:
 
 
 def launch_installed_host(target: Path) -> None:
+    env = dict(os.environ)
+    for name in ("SERVER_URL", "SERVER_URLS", "SERVER_CODE", "DEVICE_ID", "DEVICE_TOKEN", "DEVICE_NAME"):
+        env.pop(name, None)
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     subprocess.Popen(
         [str(target), "--run"],
         cwd=str(target.parent),
         close_fds=True,
+        env=env,
     )
 
 
@@ -167,6 +204,10 @@ def install_host(config: dict, source_exe: Path) -> Path:
     destination = installed_exe()
     copy_installer_exe(source_exe, destination)
     write_agent_env(config)
+    try:
+        (install_dir().parent / "agent-server.json").unlink()
+    except OSError:
+        pass
     create_startup_shortcut(destination)
     return destination
 

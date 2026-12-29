@@ -26,6 +26,9 @@ CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/dow
 _process = None
 _log_handle = None
 _public_url = ""
+_latest = {"url": ""}
+_failures = 0
+FAILURES_BEFORE_RESTART = 3
 
 
 def tunnel_dir() -> Path:
@@ -143,7 +146,9 @@ def _launch(command: list[str], log_name: str):
         bufsize=1,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
+    global _latest
     found = {"url": ""}
+    _latest = found
 
     def read_output() -> None:
         if process.stdout is None:
@@ -155,7 +160,7 @@ def _launch(command: list[str], log_name: str):
             except OSError:
                 pass
             url = parse_tunnel_url(line)
-            if url and not found["url"]:
+            if url and (not found["url"] or url.endswith(".lhr.life")):
                 found["url"] = url
 
     threading.Thread(target=read_output, daemon=True).start()
@@ -230,6 +235,8 @@ def _start_localhost_run(port: int, timeout: float) -> str:
 
 def start_public_tunnel(port: int, timeout: float = 45.0) -> str:
     """Start a public tunnel and return an address that already opens the panel."""
+    global _failures
+    _failures = 0
     stop_public_tunnel()
     cloudflare_error = ""
     try:
@@ -250,9 +257,20 @@ def start_public_tunnel(port: int, timeout: float = 45.0) -> str:
 
 def ensure_public_tunnel(port: int) -> str:
     """Keep the published address open, and replace it when it stops working."""
+    global _failures
     public_url = current_public_url()
-    if tunnel_process_running() and public_url_ready(public_url):
-        return public_url
+    if tunnel_process_running():
+        latest = _latest.get("url") or ""
+        if latest and latest != public_url and public_url_ready(latest):
+            _failures = 0
+            return _remember(latest)
+        if public_url_ready(public_url):
+            _failures = 0
+            return public_url
+        _failures += 1
+        if _failures < FAILURES_BEFORE_RESTART:
+            # A single slow check should not move every store to a new address.
+            return public_url
     return start_public_tunnel(port)
 
 

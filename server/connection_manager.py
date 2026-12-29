@@ -41,18 +41,26 @@ class ConnectionManager:
             logger.error(f"Error connecting device {device_id}: {e}")
             raise
     
-    def disconnect(self, device_id: str) -> None:
+    def disconnect(self, device_id: str, websocket: Optional[WebSocket] = None) -> bool:
         """
         Unregister a device connection
-        
+
         Args:
             device_id: Unique device identifier
+            websocket: When given, only remove the entry if it is still this socket
+
+        Returns:
+            False when a newer connection already replaced this socket
         """
+        current = self.active_connections.get(device_id)
+        if websocket is not None and current is not None and current is not websocket:
+            return False
         if device_id in self.active_connections:
             del self.active_connections[device_id]
             if device_id in self.connection_metadata:
                 del self.connection_metadata[device_id]
             logger.info(f"Device {device_id} disconnected")
+        return True
 
     async def add_viewer(self, websocket: WebSocket, device_id: str) -> None:
         """Accept a dashboard viewer for an authorized remote session."""
@@ -111,7 +119,7 @@ class ConnectionManager:
             return True
         except Exception as e:
             logger.error(f"Error sending message to {device_id}: {e}")
-            self.disconnect(device_id)
+            self.disconnect(device_id, websocket)
             return False
     
     async def broadcast(self, message: dict, exclude: Optional[Set[str]] = None) -> int:

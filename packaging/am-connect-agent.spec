@@ -8,6 +8,8 @@ datas = [
 ]
 
 hiddenimports = [
+    "discovery",
+    "cryptography",
     "agent",
     "host_install",
     "remote_input",

@@ -9,7 +9,7 @@
 3. Si arrancas con Python, abre **http://127.0.0.1:8000** (HTTP, no HTTPS).
 4. Si Windows Firewall pregunta, permite AM-CONNECT en redes privadas.
 
-En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. Copia **Instalar AM-CONNECT.exe** a la PC de la sucursal y abrelo. El instalador ya trae la conexion a este panel. El host queda instalado y se inicia con Windows. AM-CONNECT abre una direccion publica para que puedas entrar desde cualquier red o pais, y para que la tienda se conecte aunque no este en esta misma red. La ventana tiene el boton Copiar direccion. Deja la ventana de AM-CONNECT abierta. Si esa direccion deja de abrir, AM-CONNECT publica otra: descarga otra vez el instalador.
+En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. Copia **Instalar AM-CONNECT.exe** a la PC de la sucursal y abrelo. El instalador ya trae la conexion a este panel. El host queda instalado y se inicia con Windows. AM-CONNECT abre una direccion publica para que puedas entrar desde cualquier red o pais, y para que la tienda se conecte aunque no este en esta misma red. La ventana tiene el boton Copiar direccion. Deja la ventana de AM-CONNECT abierta. Si esa direccion deja de abrir, AM-CONNECT publica otra y las sucursales instaladas con esta version la encuentran solas.
 
 ## Como usarlo en las tiendas
 
@@ -18,8 +18,8 @@ En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. C
 3. Pulsa **Agregar equipo / Descargar** y nombra la sucursal (`3B7 Del Valle`, `3B6 Soli`, etc.). Si el panel dice que la sesion expiro, inicia sesion otra vez.
 4. Descarga el instalador y, en la PC de esa tienda, abre **Instalar AM-CONNECT.exe**. El host se conecta al panel, queda instalado y se inicia con Windows.
 5. Cuando el equipo diga Online, pulsa **Connect** para ver la pantalla y usar mouse y teclado.
-6. Para entrar desde otra computadora, abre la direccion publica del servidor principal en el navegador, o abre **AM-CONNECT.exe** y usa **Entrar como visor**. Inicia sesion con el mismo usuario que registro las sucursales.
-7. Si una sucursal registrada queda Offline porque cambio la direccion, pulsa **Instalador** en esa fila y abre el archivo nuevo en la tienda.
+6. Para entrar desde otra computadora, copia el codigo fijo del servidor principal (`AMC-...`) con **Copiar codigo**, abre **AM-CONNECT.exe** en la otra computadora y pegalo en **Entrar como visor**. AM-CONNECT recuerda ese codigo y busca la direccion actual. Inicia sesion con el mismo usuario que registro las sucursales.
+7. Si una sucursal sigue Offline, por ejemplo porque se instalo con una version anterior, pulsa **Instalador** en esa fila y abre el archivo nuevo una vez en la tienda.
 
 Solo instala el agente en equipos de 3B o con permiso explicito del dueno.
 
