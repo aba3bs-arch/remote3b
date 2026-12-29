@@ -5,11 +5,18 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 import traceback
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+if not getattr(sys, "frozen", False):
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "client"))
+
+import host_update
+from host_tray import TrayIcon, read_status
+from version import HOST_BUILD
 from host_install import (
     current_executable,
     fetch_host_config,
@@ -163,38 +170,44 @@ def status_file() -> Path:
     return log_path().parent / "agent-status.txt"
 
 
-def show_status_window() -> None:
+UPDATE_CHECK_SECONDS = 15 * 60
+
+
+def watch_for_updates() -> None:
+    """Replace this host with the one the panel offers, without a new visit."""
+    time.sleep(90)
+    while True:
+        try:
+            env = host_update.read_env()
+            installer = host_update.check_for_update(env, HOST_BUILD, find_panel)
+            if installer is not None:
+                host_update.launch_update(installer)
+                write_log("Aplicando la actualizacion del panel")
+                os._exit(0)
+        except Exception:
+            write_log(traceback.format_exc())
+        time.sleep(UPDATE_CHECK_SECONDS)
+
+
+def find_panel(code: str) -> str:
+    try:
+        import discovery
+
+        return discovery.find_address(code)
+    except Exception:
+        return ""
+
+
+def show_tray() -> None:
     if headless():
         return
-    try:
-        import tkinter as tk
-    except Exception:
-        return
-
-    window = tk.Tk()
-    window.title("AM-CONNECT Host")
-    window.geometry("520x180")
-    window.resizable(False, False)
-    label = tk.Label(
-        window,
-        text="Conectando con el panel...",
-        wraplength=480,
-        justify="center",
-        font=("Segoe UI", 11),
+    name = os.getenv("DEVICE_NAME", "")
+    tray = TrayIcon(
+        lambda: read_status(status_file()),
+        lambda: [f"Sucursal: {name}", f"Version: {HOST_BUILD}"],
     )
-    label.pack(expand=True, padx=16, pady=16)
-
-    def refresh() -> None:
-        try:
-            text = status_file().read_text(encoding="utf-8").strip()
-        except OSError:
-            text = ""
-        if text:
-            label.config(text=text)
-        window.after(1000, refresh)
-
-    refresh()
-    window.mainloop()
+    if not tray.start():
+        write_log("No se pudo mostrar el icono junto al reloj")
 
 
 def run_agent() -> None:
@@ -202,18 +215,27 @@ def run_agent() -> None:
         show_message("AM-CONNECT", SETUP_MESSAGE, error=True)
         sys.exit(1)
 
+    import threading
+
+    installed = current_executable() == installed_exe().resolve()
+    if installed and not host_update.claim_single_instance():
+        write_log("El host ya estaba abierto")
+        sys.exit(0)
+
     write_log(
-        "Host iniciado "
+        f"Host iniciado build={HOST_BUILD} "
         f"device={os.getenv('DEVICE_ID', '')} server={os.getenv('SERVER_URL', '')}"
     )
     root = runtime_root()
     sys.path.insert(0, str(root / "client"))
-    import threading
     import asyncio
     import agent as agent_module
 
-    if not headless():
-        threading.Thread(target=show_status_window, daemon=True).start()
+    if installed and getattr(sys, "frozen", False):
+        host_update.cleanup_update_files()
+        threading.Thread(target=host_update.ensure_watchdog, args=(installed_exe(),), daemon=True).start()
+        threading.Thread(target=watch_for_updates, daemon=True).start()
+    show_tray()
     asyncio.run(agent_module.main())
 
 
@@ -227,6 +249,7 @@ def apply_config(config: dict) -> None:
     os.environ["DEVICE_TOKEN"] = config["device_token"]
     os.environ["DEVICE_NAME"] = config.get("device_name") or config["device_id"]
     os.environ["SERVER_CODE"] = config.get("server_code") or ""
+    os.environ["API_URL"] = config.get("api_url") or ""
 
 
 def perform_install(config: dict) -> None:
@@ -235,11 +258,12 @@ def perform_install(config: dict) -> None:
     apply_config(config)
     if source != destination:
         launch_installed_host(destination)
-        show_message(
-            "AM-CONNECT",
-            "Host instalado. Esta PC ya puede aparecer en el panel.\n"
-            "El host se iniciara solo con Windows.",
-        )
+        if not headless():
+            show_message(
+                "AM-CONNECT",
+                "Host instalado. Esta PC ya puede aparecer en el panel.\n"
+                "El host se iniciara solo con Windows y queda junto al reloj.",
+            )
         return
     run_agent()
 

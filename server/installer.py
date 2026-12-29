@@ -39,6 +39,7 @@ DEVICE_ID=$DeviceId
 DEVICE_TOKEN=$DeviceToken
 DEVICE_NAME=$DeviceName
 SERVER_CODE={escape_ps(server_code)}
+API_URL=$ApiUrl
 AM_CONNECT_UPLOAD_DIR=client/downloads
 "@ | Set-Content -Path (Join-Path $InstallDir ".env") -Encoding UTF8
 

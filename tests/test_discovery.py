@@ -98,8 +98,10 @@ def test_store_host_finds_the_new_address(monkeypatch, tmp_path):
 
 
 def test_installer_keeps_the_server_code(tmp_path):
-    config = {"server_url": "wss://a.lhr.life/ws", "device_id": "d", "device_token": "t", "server_code": "AMC-XYZ"}
-    assert "SERVER_CODE=AMC-XYZ" in host_install.write_agent_env(config, tmp_path).read_text(encoding="utf-8")
+    config = {"server_url": "wss://a.lhr.life/ws", "device_id": "d", "device_token": "t", "server_code": "AMC-XYZ", "api_url": "https://a.lhr.life"}
+    text = host_install.write_agent_env(config, tmp_path).read_text(encoding="utf-8")
+    assert "SERVER_CODE=AMC-XYZ" in text
+    assert "API_URL=https://a.lhr.life" in text
 
 
 def test_reinstall_closes_the_running_host(monkeypatch, tmp_path):

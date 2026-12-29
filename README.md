@@ -23,6 +23,13 @@ En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. C
 
 Solo instala el agente en equipos de 3B o con permiso explicito del dueno.
 
+## El host en la sucursal
+
+- El host no abre una ventana en el escritorio. Queda como un icono junto al reloj de Windows; al pasar el mouse o hacer clic derecho se ve si esta conectado.
+- Si alguien cierra el host, Windows lo vuelve a abrir en menos de un minuto y tambien al iniciar sesion.
+- Cuando actualizas el panel, cada sucursal en linea descarga e instala sola el host nuevo. Solo hace falta instalar a mano, una vez, el host de esta version con el boton **Instalador**.
+- En la sesion remota, el cursor es la flecha normal de Windows.
+
 ## ✨ Key Features
 
 ### 🔒 Advanced Security

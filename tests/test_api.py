@@ -372,3 +372,19 @@ def test_server_code_is_shared_with_hosts():
     assert config["server_code"] == code
     script = client.get("/install/windows.ps1", params={"code": device["install_code"]}).text
     assert f"SERVER_CODE={code}" in script
+
+
+def test_host_can_download_its_own_update(tmp_path, monkeypatch):
+    agent = tmp_path / "AM-CONNECT-Agent.exe"
+    agent.write_bytes(b"MZ" + b"\x00" * 1_000_100)
+    monkeypatch.setattr(main, "windows_agent_exe", lambda: agent)
+    headers = _auth_headers()
+    device = client.post("/api/devices/register", params={"device_name": "3B4", "os": "Windows"}, headers=headers).json()
+    device_headers = {"Authorization": f"Bearer {device['device_token']}"}
+    offer = client.get("/api/host/update", headers=device_headers)
+    assert offer.status_code == 200
+    assert offer.json()["build"] == main.HOST_BUILD
+    package = client.get("/api/host/update/download", headers=device_headers)
+    import hashlib
+    assert hashlib.sha256(package.content).hexdigest() == offer.json()["sha256"]
+    assert client.get("/api/host/update", headers=headers).status_code == 403

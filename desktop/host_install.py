@@ -51,13 +51,8 @@ def load_sidecar_config(folder: Path) -> dict | None:
     return _valid_config(data)
 
 
-def load_embedded_config(executable: Path) -> dict | None:
-    """Read the store settings the panel appended to this installer."""
+def load_embedded_config_bytes(data: bytes) -> dict | None:
     magic = b"\nAMCONNECTHOST1\n"
-    try:
-        data = executable.read_bytes()
-    except OSError:
-        return None
     marker = data.rfind(magic)
     if marker < 0:
         return None
@@ -73,6 +68,14 @@ def load_embedded_config(executable: Path) -> dict | None:
     except (UnicodeDecodeError, json.JSONDecodeError):
         return None
     return _valid_config(payload)
+
+
+def load_embedded_config(executable: Path) -> dict | None:
+    """Read the store settings the panel appended to this installer."""
+    try:
+        return load_embedded_config_bytes(executable.read_bytes())
+    except OSError:
+        return None
 
 
 def load_installer_config(folder: Path, executable: Path) -> dict | None:
@@ -94,6 +97,7 @@ def write_agent_env(config: dict, folder: Path | None = None) -> Path:
         f"DEVICE_TOKEN={config['device_token']}",
         f"DEVICE_NAME={config.get('device_name') or config['device_id']}",
         f"SERVER_CODE={config.get('server_code') or ''}",
+        f"API_URL={config.get('api_url') or ''}",
         "AM_CONNECT_UPLOAD_DIR=client/downloads",
         "",
     ]
