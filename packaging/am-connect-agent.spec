@@ -8,6 +8,9 @@ datas = [
 ]
 
 hiddenimports = [
+    "host_tray",
+    "host_update",
+    "version",
     "discovery",
     "cryptography",
     "agent",

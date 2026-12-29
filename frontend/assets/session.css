@@ -98,7 +98,7 @@ button {
 }
 
 .screen-image.is-controlling {
-  cursor: crosshair;
+  cursor: default;
 }
 
 .screen-image.is-controlling:focus {

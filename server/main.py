@@ -91,6 +91,7 @@ _client_dir = str(runtime_root() / "client")
 if _client_dir not in sys.path:
     sys.path.append(_client_dir)
 import discovery  # noqa: E402
+from version import HOST_BUILD  # noqa: E402
 
 PANEL_BUILD = "2026.12.28"
 server_identity = discovery.ServerIdentity.load(DATA_DIR)
@@ -162,6 +163,65 @@ def _known_user(user_id: Optional[str]) -> bool:
 
 def _current_user_id(authorization: Optional[str]) -> str:
     return _current_user_payload(authorization)['sub']
+
+
+def _device_from_token(authorization: Optional[str]) -> tuple[str, dict]:
+    try:
+        payload = security_manager.verify_token(_authorization_token(authorization))
+    except ValueError as exc:
+        raise HTTPException(status_code=401, detail=str(exc))
+    device_id = payload.get("sub") or ""
+    if payload.get("type") != "device":
+        raise HTTPException(status_code=403, detail="Device token required")
+    if device_id not in connected_devices:
+        _sync_store()
+    device = connected_devices.get(device_id)
+    if not device:
+        raise HTTPException(status_code=404, detail="Device not found")
+    return device_id, device
+
+
+_update_cache: dict = {}
+
+
+def _host_update_package(request: Request, device_id: str, device: dict) -> tuple[bytes, str]:
+    """Installer for this device, rebuilt when the host build or panel address changes."""
+    import hashlib
+
+    agent_exe = windows_agent_exe()
+    if agent_exe is None:
+        raise HTTPException(status_code=404, detail="No esta el host de Windows.")
+    config = _host_config_payload(request, device_id, device)
+    key = (HOST_BUILD, config["server_url"], str(agent_exe.stat().st_mtime_ns))
+    cached = _update_cache.get(device_id)
+    if cached and cached[0] == key:
+        return cached[1], cached[2]
+    package = build_host_installer_exe(agent_exe, config)
+    digest = hashlib.sha256(package).hexdigest()
+    _update_cache[device_id] = (key, package, digest)
+    return package, digest
+
+
+@app.get("/api/host/update")
+async def host_update_offer(request: Request, authorization: str = Header(None)):
+    """Tell a store host which build the panel has and where to download it."""
+    device_id, device = _device_from_token(authorization)
+    available = windows_agent_exe() is not None
+    digest = _host_update_package(request, device_id, device)[1] if available else ""
+    return {
+        "status": "success",
+        "build": HOST_BUILD if available else "",
+        "sha256": digest,
+        "panel_url": _public_base_url(request),
+    }
+
+
+@app.get("/api/host/update/download")
+async def host_update_download(request: Request, authorization: str = Header(None)):
+    """Installer that updates this store host to the panel's current build."""
+    device_id, device = _device_from_token(authorization)
+    package, _ = _host_update_package(request, device_id, device)
+    return Response(content=package, media_type="application/octet-stream")
 
 
 def _require_device_access(device_id: str, authorization: Optional[str]) -> str:

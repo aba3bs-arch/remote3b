@@ -18,6 +18,7 @@ if bundled_tunnel.exists():
     datas.append((str(bundled_tunnel), "."))
 
 hiddenimports = [
+    "version",
     "discovery",
     "main",
     "security",
