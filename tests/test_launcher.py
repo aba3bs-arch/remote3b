@@ -82,6 +82,26 @@ def test_launcher_remembers_the_viewer_address(monkeypatch, tmp_path):
     assert launcher.load_mode() == {"mode": "server", "viewer_url": "https://tiendas.trycloudflare.com"}
 
 
+def test_outdated_panel_when_the_build_changed(monkeypatch):
+    monkeypatch.setattr(launcher, "current_panel_build", lambda: "2027.01.02")
+    monkeypatch.setattr(launcher, "_get_json", lambda url, timeout: {"status": "healthy", "build": "2026.12.28"})
+    assert launcher.is_outdated_panel("http://127.0.0.1:8000")
+    monkeypatch.setattr(launcher, "_get_json", lambda url, timeout: {"status": "healthy", "build": "2027.01.02"})
+    assert not launcher.is_outdated_panel("http://127.0.0.1:8000")
+    monkeypatch.setattr(launcher, "_get_json", lambda url, timeout: {"status": "healthy"})
+    assert launcher.is_outdated_panel("http://127.0.0.1:8000")
+
+
+def test_saved_viewer_reopens_the_panel(monkeypatch, tmp_path):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    launcher.save_mode("viewer", "https://now.lhr.life", "AMC-TEST")
+    opened = []
+    monkeypatch.setattr(launcher, "resolve_viewer", lambda value: ("https://now.lhr.life", "AMC-TEST"))
+    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
+    assert launcher.try_saved_viewer()
+    assert opened == ["https://now.lhr.life"]
+
+
 def test_only_one_panel_server_runs_on_this_pc(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     assert launcher.acquire_instance_lock()

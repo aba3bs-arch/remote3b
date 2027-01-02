@@ -263,15 +263,10 @@ def test_expired_session_asks_to_login_again():
 
 
 def test_refresh_token_registers_store_computer():
-    username = "refreshadmin"
-    password = "Secure@12345"
-    client.post(
-        "/api/auth/register",
-        params={"username": username, "email": "refresh@3b.test", "password": password},
-    )
+    headers = _auth_headers()
     login = client.post(
         "/api/auth/login",
-        params={"username": username, "password": password},
+        json={"username": "tiendaadmin", "password": "Secure@12345"},
     )
     assert login.status_code == 200, login.text
     refresh_token = login.json()["refresh_token"]
@@ -328,10 +323,11 @@ def test_branches_survive_a_new_login_and_a_restart():
 
 
 def test_duplicate_user_with_other_case_is_rejected():
-    _auth_headers()
+    headers = _auth_headers()
     response = client.post(
-        "/api/auth/register",
-        params={"username": "TIENDAADMIN", "email": "otro@3b.test", "password": "Secure@12345"},
+        "/api/viewers",
+        json={"username": "TIENDAADMIN", "email": "otro@3b.test", "password": "Secure@12345"},
+        headers=headers,
     )
     assert response.status_code == 400
 
@@ -388,3 +384,69 @@ def test_host_can_download_its_own_update(tmp_path, monkeypatch):
     import hashlib
     assert hashlib.sha256(package.content).hexdigest() == offer.json()["sha256"]
     assert client.get("/api/host/update", headers=headers).status_code == 403
+
+
+def test_login_accepts_json_and_keeps_query_login():
+    _auth_headers()
+    json_login = client.post(
+        "/api/auth/login",
+        json={"username": "tiendaadmin", "password": "Secure@12345"},
+    )
+    query_login = client.post(
+        "/api/auth/login",
+        params={"username": "tiendaadmin", "password": "Secure@12345"},
+    )
+    assert json_login.status_code == 200, json_login.text
+    assert query_login.status_code == 200, query_login.text
+    assert json_login.json()["user"]["role"] == "admin"
+    bad = client.post("/api/auth/login", json={"username": "tiendaadmin", "password": "nope"})
+    assert bad.status_code == 401
+    assert "incorrectos" in bad.json()["message"].lower()
+
+
+def test_admin_creates_viewer_who_can_see_and_open_stores():
+    import secrets
+
+    headers = _auth_headers()
+    created = client.post(
+        "/api/devices/register",
+        params={"device_name": "3B Visor", "os": "Windows"},
+        headers=headers,
+    )
+    assert created.status_code == 200, created.text
+    device_id = created.json()["device_id"]
+
+    closed = client.post(
+        "/api/auth/register",
+        json={"username": "otro", "email": "otro@3b.test", "password": "Secure@12345"},
+    )
+    assert closed.status_code == 403
+
+    suffix = secrets.token_hex(3)
+    username = f"visor{suffix}"
+    viewer = client.post(
+        "/api/viewers",
+        json={"username": username, "email": f"{username}@3b.test", "password": "Secure@12345"},
+        headers=headers,
+    )
+    assert viewer.status_code == 200, viewer.text
+    assert viewer.json()["viewer"]["role"] == "viewer"
+
+    login = client.post("/api/auth/login", json={"username": username, "password": "Secure@12345"})
+    assert login.status_code == 200, login.text
+    viewer_headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    listing = client.get("/api/devices", headers=viewer_headers)
+    assert listing.status_code == 200
+    assert device_id in [item["device_id"] for item in listing.json()["devices"]]
+    access = client.post(f"/api/devices/{device_id}/access", headers=viewer_headers)
+    assert access.status_code == 200, access.text
+    blocked = client.post(
+        "/api/devices/register",
+        params={"device_name": "No debe", "os": "Windows"},
+        headers=viewer_headers,
+    )
+    assert blocked.status_code == 403
+    installer = client.get(f"/api/devices/{device_id}/installer", headers=viewer_headers)
+    assert installer.status_code == 403
+    me = client.get("/api/me", headers=viewer_headers)
+    assert me.json()["user"]["role"] == "viewer"

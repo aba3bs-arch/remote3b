@@ -84,19 +84,19 @@ class SecurityManager:
             Tuple of (is_valid, message)
         """
         if len(password) < 12:
-            return False, "Password must be at least 12 characters"
+            return False, "La contrasena debe tener al menos 12 caracteres."
         
         if not any(c.isupper() for c in password):
-            return False, "Password must contain uppercase letters"
+            return False, "La contrasena debe incluir una mayuscula."
         
         if not any(c.islower() for c in password):
-            return False, "Password must contain lowercase letters"
+            return False, "La contrasena debe incluir una minuscula."
         
         if not any(c.isdigit() for c in password):
-            return False, "Password must contain numbers"
+            return False, "La contrasena debe incluir un numero."
         
         if not any(c in '!@#$%^&*()_+-=[]{}|;:,.<>?' for c in password):
-            return False, "Password must contain special characters"
+            return False, "La contrasena debe incluir un simbolo."
         
         return True, "Password is strong"
     
@@ -116,8 +116,65 @@ class SecurityManager:
             return self.users[name]
         matches = [user for key, user in self.users.items() if key.strip().casefold() == name.casefold()]
         return matches[0] if len(matches) == 1 else None
+
+    def public_user(self, user: Dict) -> Dict:
+        self.ensure_roles()
+        return {
+            'id': user['id'],
+            'username': user['username'],
+            'email': user.get('email') or '',
+            'role': self.user_role(user),
+            'two_factor_enabled': user.get('two_factor_enabled', False),
+        }
+
+    def user_role(self, user: Optional[Dict]) -> str:
+        if not user:
+            return 'viewer'
+        role = user.get('role')
+        if role in {'admin', 'viewer'}:
+            return role
+        self.ensure_roles()
+        return user.get('role') if user.get('role') in {'admin', 'viewer'} else 'viewer'
+
+    def ensure_roles(self) -> None:
+        """Give every saved user a role. Device owners become admins."""
+        users = [user for user in self.users.values() if isinstance(user, dict)]
+        if not users:
+            return
+        missing = [user for user in users if user.get('role') not in {'admin', 'viewer'}]
+        has_admin = any(user.get('role') == 'admin' for user in users)
+        if not missing and has_admin:
+            return
+        owners = set()
+        if self.store is not None:
+            owners = {
+                device.get('user_id')
+                for device in self.store.devices().values()
+                if isinstance(device, dict) and device.get('user_id')
+            }
+        ordered = sorted(users, key=lambda user: user.get('created_at') or '')
+        if not has_admin:
+            admin = next((user for user in ordered if user.get('id') in owners), ordered[0])
+            admin['role'] = 'admin'
+            has_admin = True
+        for user in users:
+            if user.get('role') not in {'admin', 'viewer'}:
+                user['role'] = 'admin' if user.get('id') in owners else 'viewer'
+        if not any(user.get('role') == 'admin' for user in users):
+            ordered[0]['role'] = 'admin'
+        self.persist()
+
+    def list_viewers(self) -> list:
+        self.ensure_roles()
+        viewers = [
+            self.public_user(user)
+            for user in self.users.values()
+            if isinstance(user, dict) and self.user_role(user) == 'viewer'
+        ]
+        viewers.sort(key=lambda item: (item.get('username') or '').lower())
+        return viewers
     
-    def register_user(self, username: str, email: str, password: str) -> Dict:
+    def register_user(self, username: str, email: str, password: str, role: str = 'admin') -> Dict:
         """
         Register new user
         
@@ -125,6 +182,7 @@ class SecurityManager:
             username: Username
             email: Email address
             password: Password
+            role: admin or viewer
         
         Returns:
             User data
@@ -135,13 +193,16 @@ class SecurityManager:
         # Validate inputs
         username = username.strip()
         email = email.strip()
+        role = role if role in {'admin', 'viewer'} else 'viewer'
         if not username:
             raise ValueError("Escribe un usuario.")
+        if not email:
+            raise ValueError("Escribe un email.")
         if any(key.strip().casefold() == username.casefold() for key in self.users):
-            raise ValueError("Username already exists")
+            raise ValueError("Ese usuario ya existe.")
         
         if any((u.get('email') or '').casefold() == email.casefold() for u in self.users.values()):
-            raise ValueError("Email already registered")
+            raise ValueError("Ese email ya esta registrado.")
         
         # Validate password strength
         is_valid, message = self.validate_password_strength(password)
@@ -155,6 +216,7 @@ class SecurityManager:
             'username': username,
             'email': email,
             'password_hash': self.hash_password(password),
+            'role': role,
             'two_factor_enabled': False,
             'two_factor_secret': None,
             'created_at': datetime.now().isoformat(),
@@ -181,13 +243,14 @@ class SecurityManager:
             ValueError: If authentication fails
         """
         # Find user
+        self.ensure_roles()
         user = self.find_user(username)
         if user is None:
-            raise ValueError("Invalid username or password")
+            raise ValueError("Usuario o contrasena incorrectos.")
         
         # Verify password
         if not self.verify_password(password, user['password_hash']):
-            raise ValueError("Invalid username or password")
+            raise ValueError("Usuario o contrasena incorrectos.")
         
         # Verify 2FA if enabled
         if user['two_factor_enabled']:

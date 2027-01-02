@@ -14,12 +14,13 @@ En cada tienda, pulsa **Agregar equipo / Descargar** y descarga el instalador. C
 ## Como usarlo en las tiendas
 
 1. Arranca el servidor y abre el panel en el navegador.
-2. Crea un usuario e inicia sesion.
+2. Crea el administrador e inicia sesion. El ingreso acepta el usuario y la contrasena aunque tengan simbolos.
 3. Pulsa **Agregar equipo / Descargar** y nombra la sucursal (`3B7 Del Valle`, `3B6 Soli`, etc.). Si el panel dice que la sesion expiro, inicia sesion otra vez.
 4. Descarga el instalador y, en la PC de esa tienda, abre **Instalar AM-CONNECT.exe**. El host se conecta al panel, queda instalado y se inicia con Windows.
 5. Cuando el equipo diga Online, pulsa **Connect** para ver la pantalla y usar mouse y teclado.
-6. Para entrar desde otra computadora, copia el codigo fijo del servidor principal (`AMC-...`) con **Copiar codigo**, abre **AM-CONNECT.exe** en la otra computadora y pegalo en **Entrar como visor**. AM-CONNECT recuerda ese codigo y busca la direccion actual. Inicia sesion con el mismo usuario que registro las sucursales.
-7. Si una sucursal sigue Offline, por ejemplo porque se instalo con una version anterior, pulsa **Instalador** en esa fila y abre el archivo nuevo una vez en la tienda.
+6. Para que otra persona entre, pulsa **Agregar visor** y dale su usuario. El visor ve las sucursales y puede pulsar Connect. No registra equipos ni descarga instaladores.
+7. Para entrar desde otra computadora, copia el codigo fijo del servidor principal (`AMC-...`) con **Copiar codigo**, abre **AM-CONNECT.exe** en la otra computadora y pegalo en **Entrar como visor**. AM-CONNECT recuerda ese codigo, vuelve a buscar la direccion actual y abre el panel. Inicia sesion con el administrador o con un visor.
+8. Si una sucursal sigue Offline, por ejemplo porque se instalo con una version anterior, pulsa **Instalador** en esa fila y abre el archivo nuevo una vez en la tienda.
 
 Solo instala el agente en equipos de 3B o con permiso explicito del dueno.
 
@@ -27,6 +28,7 @@ Solo instala el agente en equipos de 3B o con permiso explicito del dueno.
 
 - El host no abre una ventana en el escritorio. Queda como un icono junto al reloj de Windows; al pasar el mouse o hacer clic derecho se ve si esta conectado.
 - Si alguien cierra el host, Windows lo vuelve a abrir en menos de un minuto y tambien al iniciar sesion.
+- Cuando abres un AM-CONNECT.exe nuevo y hay otra version abierta, el panel pregunta si quieres actualizar. Las sucursales, usuarios y visores se conservan.
 - Cuando actualizas el panel, cada sucursal en linea descarga e instala sola el host nuevo. Solo hace falta instalar a mano, una vez, el host de esta version con el boton **Instalador**.
 - En la sesion remota, el cursor es la flecha normal de Windows.
 

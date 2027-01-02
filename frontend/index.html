@@ -14,6 +14,7 @@
         </div>
         <span class="plan-pill">Always-ON · 3B</span>
         <button id="addComputerButton" class="top-action primary" type="button">Agregar equipo / Descargar</button>
+        <button id="addViewerButton" class="top-action" type="button" hidden>Agregar visor</button>
         <div class="language">ES ▾</div>
         <button id="accountButton" class="avatar" type="button" aria-label="Cuenta">?</button>
       </header>
@@ -24,6 +25,7 @@
           <a class="nav-item" href="#files" data-view="files"><span>▤</span>Archivos</a>
           <a class="nav-item" href="#attended" data-view="attended"><span>▥</span>Acceso atendido</a>
           <a class="nav-item" href="#logs" data-view="logs"><span>▧</span>Registros</a>
+          <a class="nav-item" href="#viewers" id="viewersNav" data-view="viewers" hidden><span>◉</span>Visores</a>
           <a class="nav-item" href="#account" data-view="account"><span>♙</span>Mi cuenta</a>
           <a class="nav-item" href="#help" id="helpNav" data-view="help"><span>✚</span>Ayuda</a>
         </nav>
@@ -96,6 +98,20 @@
         </article>
       </main>
 
+      <main class="content alt-view" id="viewersView" hidden>
+        <section class="page-toolbar">
+          <h1>Visores</h1>
+        </section>
+        <article class="info-card">
+          <p>Los visores entran con su propio usuario, ven las sucursales y pulsan Connect. No instalan agentes.</p>
+          <ul id="viewersList"></ul>
+          <div class="dialog-actions">
+            <button id="viewersAddButton" class="primary-action" type="button">Agregar visor</button>
+            <button id="viewersBackButton" class="outline-button" type="button">Volver a Computadoras</button>
+          </div>
+        </article>
+      </main>
+
       <main class="content alt-view" id="logsView" hidden>
         <section class="page-toolbar">
           <h1>Registros</h1>
@@ -110,9 +126,10 @@
 
     <dialog id="tokenDialog">
       <form id="authForm" class="dialog-card">
-        <h2>Iniciar sesion</h2>
+        <h2 id="authTitle">Iniciar sesion</h2>
         <p id="accountStatus" class="account-status" hidden></p>
-        <p class="muted">Entra con el mismo usuario con el que registraste tus sucursales. Cada usuario ve solo las sucursales que registro.</p>
+        <div id="authFields">
+        <p class="muted" id="authHelp">Entra con tu usuario. El administrador ve y registra sucursales. Un visor entra, ve las tiendas y pulsa Connect.</p>
         <label>
           Usuario
           <input id="usernameInput" type="text" autocomplete="username" placeholder="admin" />
@@ -121,12 +138,12 @@
           Contrasena
           <input id="passwordInput" type="password" autocomplete="current-password" />
         </label>
-        <label>
+        <label id="emailField">
           Email para registro
           <input id="emailInput" type="email" autocomplete="email" placeholder="admin@tudominio.com" />
         </label>
         <div class="auth-actions">
-          <button id="registerButton" class="outline-button" type="button">Crear usuario</button>
+          <button id="registerButton" class="outline-button" type="button">Crear administrador</button>
           <button id="loginButton" class="primary-action" type="submit">Iniciar sesion</button>
         </div>
         <p class="hint">La contrasena debe tener 12+ caracteres, mayuscula, minuscula, numero y simbolo.</p>
@@ -143,6 +160,7 @@
           </label>
           <button id="saveTokenButton" class="outline-button" type="button">Guardar token</button>
         </details>
+        </div>
         <div class="dialog-actions">
           <button id="logoutButton" class="outline-button" type="button" hidden>Cerrar sesion</button>
           <button id="cancelAuthButton" class="outline-button" type="button">Cerrar</button>
@@ -180,12 +198,37 @@
       </form>
     </dialog>
 
+    <dialog id="viewerDialog">
+      <form id="viewerForm" class="dialog-card">
+        <h2>Agregar visor</h2>
+        <p class="muted">El visor entra al panel, ve las sucursales y puede pulsar Connect. No descarga instaladores ni registra equipos.</p>
+        <label>
+          Usuario
+          <input id="viewerUsername" type="text" autocomplete="off" placeholder="visor.tienda" />
+        </label>
+        <label>
+          Email
+          <input id="viewerEmail" type="email" autocomplete="off" placeholder="visor@3b.com" />
+        </label>
+        <label>
+          Contrasena
+          <input id="viewerPassword" type="password" autocomplete="new-password" />
+        </label>
+        <p class="hint">La contrasena debe tener 12+ caracteres, mayuscula, minuscula, numero y simbolo.</p>
+        <p id="viewerMessage" class="muted"></p>
+        <div class="dialog-actions">
+          <button id="closeViewerButton" class="outline-button" type="button">Cerrar</button>
+          <button class="primary-action" type="submit">Crear visor</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="helpDialog">
       <form method="dialog" class="dialog-card">
         <h2>Como abrir AM-CONNECT</h2>
         <ol class="help-steps">
           <li>En tu PC, abre <strong>AM-CONNECT.exe</strong> y deja la ventana abierta. El panel muestra la direccion para entrar desde cualquier red o pais.</li>
-          <li>Crea usuario e inicia sesion. Enter inicia sesion. Desde otra computadora abre <strong>AM-CONNECT.exe</strong>, pega el codigo de visor en <strong>Entrar como visor</strong> y entra con el mismo usuario.</li>
+          <li>Crea el administrador e inicia sesion. Enter inicia sesion. El administrador pulsa <strong>Agregar visor</strong> para que otra persona entre con su propio usuario. Desde otra computadora abre <strong>AM-CONNECT.exe</strong> y pega el codigo en <strong>Entrar como visor</strong>.</li>
           <li>Pulsa <strong>Agregar equipo / Descargar</strong>, nombra la sucursal y descarga el instalador.</li>
           <li>Copia <strong>Instalar AM-CONNECT.exe</strong> a la otra PC y abrelo. El instalador ya sabe como conectarse a este panel, aunque la tienda este en otra red.</li>
           <li>Cuando diga Online, pulsa <strong>Connect</strong>. Nadie en la tienda tiene que aceptar.</li>

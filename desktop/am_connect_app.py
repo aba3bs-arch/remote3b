@@ -269,6 +269,23 @@ def resolve_viewer(value: str) -> tuple[str, str]:
     return url, code if discovery.decode_code(code) else ""
 
 
+def try_saved_viewer() -> bool:
+    """Reopen the last viewer session when this PC already knows the server."""
+    saved = load_mode()
+    if saved.get("mode") != "viewer":
+        return False
+    value = (saved.get("viewer_code") or saved.get("viewer_url") or "").strip()
+    if not value:
+        return False
+    url, code = resolve_viewer(value)
+    if not url:
+        write_log("No se pudo reabrir el visor con el codigo guardado.")
+        return False
+    save_mode("viewer", url, code)
+    webbrowser.open(url)
+    return True
+
+
 def choose_mode() -> str:
     """Ask whether this PC is the main server or a viewer of another one."""
     import tkinter as tk
@@ -531,9 +548,20 @@ def start_announcing() -> None:
         write_log(f"No se pudo anunciar la direccion del servidor: {exc}")
 
 
+def current_panel_build() -> str:
+    folder = str(runtime_root() / "client")
+    if folder not in sys.path:
+        sys.path.append(folder)
+    from version import PANEL_BUILD
+
+    return PANEL_BUILD
+
+
 def is_outdated_panel(base_url: str) -> bool:
     health = _get_json(base_url.rstrip("/") + "/health", 3.0)
-    return health.get("status") == "healthy" and not health.get("build")
+    if health.get("status") != "healthy":
+        return False
+    return health.get("build") != current_panel_build()
 
 
 def close_outdated_panel(base_url: str) -> bool:
@@ -545,8 +573,8 @@ def close_outdated_panel(base_url: str) -> bool:
     root.withdraw()
     replace = messagebox.askyesno(
         "AM-CONNECT",
-        "Hay una version anterior de AM-CONNECT abierta en esta PC.\n\n"
-        "Quieres cerrarla y abrir esta version nueva? Tus sucursales guardadas se conservan.",
+        "Hay otra version de AM-CONNECT abierta en esta PC.\n\n"
+        "Quieres cerrarla y abrir esta version? Tus sucursales, usuarios y visores se conservan.",
         parent=root,
     )
     root.destroy()
@@ -623,6 +651,9 @@ def main() -> None:
         if existing:
             write_log(f"AM-CONNECT ya estaba abierto en {existing}")
             webbrowser.open(existing)
+            return
+        if try_saved_viewer():
+            write_log("Visor reabierto con el codigo guardado.")
             return
         if choose_mode() != "server":
             return

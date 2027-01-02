@@ -82,6 +82,16 @@ a.outline-button {
   font-weight: 700;
 }
 
+.top-action {
+  padding: 6px 10px;
+  color: #fff;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 2px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
 .language {
   font-size: 13px;
 }
@@ -364,8 +374,14 @@ tbody tr.selected {
 }
 
 .info-card {
+  display: grid;
+  gap: 12px;
   padding: 24px;
   max-width: 640px;
+}
+
+.info-card .dialog-actions {
+  justify-content: flex-start;
 }
 
 #logsList {
@@ -421,6 +437,11 @@ dialog::backdrop {
   padding: 24px;
 }
 
+#authFields {
+  display: grid;
+  gap: 12px;
+}
+
 .dialog-card h2 {
   margin: 0;
   font-size: 20px;
@@ -462,6 +483,11 @@ dialog::backdrop {
 .hint {
   color: #8a5a16;
   font-size: 11px;
+}
+
+.info-card ul {
+  margin: 0;
+  padding-left: 18px;
 }
 
 .help-steps {
