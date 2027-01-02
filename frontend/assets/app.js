@@ -8,8 +8,10 @@ const state = {
   filter: "",
   usingApi: false,
   username: "",
+  role: "",
   loadError: "",
   serverName: "",
+  needsSetup: false,
 };
 let loadSequence = 0;
 let loadsInFlight = 0;
@@ -39,7 +41,40 @@ const accountButton = document.querySelector("#accountButton");
 const downloadHostButton = document.querySelector("#downloadHostButton");
 const installCodeLine = document.querySelector("#installCodeLine");
 const installCodeValue = document.querySelector("#installCodeValue");
+const addComputerButton = document.querySelector("#addComputerButton");
+const addViewerButton = document.querySelector("#addViewerButton");
+const viewersNav = document.querySelector("#viewersNav");
+const viewerDialog = document.querySelector("#viewerDialog");
+const emailField = document.querySelector("#emailField");
+const authHelp = document.querySelector("#authHelp");
 let registeredDeviceId = "";
+
+function isAdmin() {
+  return state.role === "admin";
+}
+
+function applyRoleUi() {
+  const admin = isAdmin();
+  addComputerButton.hidden = !admin;
+  addViewerButton.hidden = !admin;
+  if (viewersNav) {
+    viewersNav.hidden = !admin;
+  }
+}
+
+async function loadAuthStatus() {
+  try {
+    const payload = await apiRequest("/api/auth/status");
+    state.needsSetup = Boolean(payload.needs_setup);
+  } catch (_error) {
+    state.needsSetup = false;
+  }
+  registerButton.hidden = !state.needsSetup;
+  emailField.hidden = !state.needsSetup;
+  authHelp.textContent = state.needsSetup
+    ? "Crea el administrador de este panel. Despues podras agregar visores con su propio usuario."
+    : "Entra con tu usuario. El administrador registra sucursales. Un visor ve las tiendas y pulsa Connect.";
+}
 
 function windowsIconSvg(isOnline) {
   const fill = isOnline ? "#00adef" : "#9aa4ab";
@@ -107,18 +142,26 @@ function clearDeviceList() {
   state.devices = [];
   state.usingApi = false;
   state.username = "";
+  state.role = "";
   state.loadError = "";
   state.selectedId = null;
+  applyRoleUi();
 }
 
 function openAccountDialog() {
   tokenInput.value = auth.getAccessToken();
   const accountStatus = document.querySelector("#accountStatus");
   const signedIn = hasSession();
+  const roleLabel = state.role === "viewer" ? "visor" : state.role === "admin" ? "administrador" : "";
+  document.querySelector("#authTitle").textContent = signedIn ? "Mi cuenta" : "Iniciar sesion";
+  document.querySelector("#authFields").hidden = signedIn;
+  document.querySelector("#loginButton").hidden = signedIn;
   accountStatus.hidden = !signedIn;
   accountStatus.textContent = signedIn
-    ? `Sesion iniciada${state.username ? ` como ${state.username}` : ""}${state.serverName ? ` en el servidor ${state.serverName}` : ""}.`
+    ? `Sesion iniciada${state.username ? ` como ${state.username}` : ""}${roleLabel ? ` (${roleLabel})` : ""}${state.serverName ? ` en el servidor ${state.serverName}` : ""}.`
     : "";
+  authMessage.textContent = "";
+  loadAuthStatus();
   document.querySelector("#logoutButton").hidden = !signedIn;
   if (!tokenDialog.open) {
     tokenDialog.showModal();
@@ -207,7 +250,7 @@ function render() {
           <div class="status-actions">
             <button class="connect-small" type="button" ${device.is_online ? "" : "disabled"}>Connect</button>
             <span class="status ${device.is_online ? "online" : "offline"}">${status}</span>
-            ${device.is_online ? "" : '<button class="connect-small installer-small" type="button" title="Descarga el instalador y abrelo en esa PC para volver a conectarla">Instalador</button>'}
+            ${device.is_online || !isAdmin() ? "" : '<button class="connect-small installer-small" type="button" title="Descarga el instalador y abrelo en esa PC para volver a conectarla">Instalador</button>'}
           </div>
         </td>
         <td>${escapeHtml(relativeAccessed(device.last_accessed || device.last_seen))}</td>
@@ -231,6 +274,7 @@ function render() {
   const signedIn = hasSession();
   accountButton.textContent = state.username ? state.username.slice(0, 1).toUpperCase() : "?";
   tokenButton.textContent = signedIn ? (state.username ? `Cuenta: ${state.username}` : "Mi cuenta") : "Iniciar sesion";
+  applyRoleUi();
 }
 
 function renderEmptyState() {
@@ -256,8 +300,10 @@ function renderEmptyState() {
   } else {
     const who = state.username ? `El usuario ${state.username}` : "Este usuario";
     const where = state.serverName ? ` en el servidor ${state.serverName}` : "";
-    text.textContent = `${who} no tiene sucursales registradas${where}. Pulsa Agregar equipo / Descargar para registrar una, o entra con el usuario que las registro. Si las registraste en otra computadora, abre AM-CONNECT.exe como visor con el codigo de esa computadora.`;
-    action = ["Cambiar de usuario", openAccountDialog];
+    text.textContent = isAdmin()
+      ? `${who} no tiene sucursales registradas${where}. Pulsa Agregar equipo / Descargar para registrar una.`
+      : `${who} todavia no ve sucursales${where}. Pide al administrador que registre los equipos, o entra como visor con el codigo de esa computadora.`;
+    action = isAdmin() ? ["Agregar equipo / Descargar", () => addComputerButton.click()] : ["Cambiar de usuario", openAccountDialog];
   }
   if (action) {
     const button = document.createElement("button");
@@ -274,7 +320,7 @@ function describeSession() {
   const who = state.username ? `Sesion de ${state.username}` : "Sesion activa";
   const where = state.serverName ? ` en ${state.serverName}` : "";
   const online = state.devices.filter((device) => device.is_online).length;
-  const hint = state.devices.length > online ? " Si una sigue Offline, pulsa Instalador y abre ese archivo en la tienda." : "";
+  const hint = isAdmin() && state.devices.length > online ? " Si una sigue Offline, pulsa Instalador y abre ese archivo en la tienda." : "";
   dataSource.textContent = `${who}${where}. Sucursales registradas: ${state.devices.length}. En linea: ${online}.${hint}`;
 }
 
@@ -313,13 +359,15 @@ async function loadDevicesFromApi() {
     state.usingApi = true;
     state.loadError = "";
     sessionPromptShown = false;
-    if (!state.username) {
+    if (!state.username || !state.role) {
       try {
         const me = await apiRequest("/api/me");
         if (sequence !== loadSequence) {
           return;
         }
         state.username = me.user?.username || "";
+        state.role = me.user?.role || "";
+        applyRoleUi();
       } catch (error) {
         if (error.sessionExpired) {
           throw error;
@@ -359,13 +407,13 @@ async function loginWithCredentials() {
     authMessage.textContent = "Escribe usuario y contrasena.";
     return;
   }
-  const params = new URLSearchParams({ username, password });
-  if (totp) {
-    params.set("totp_code", totp);
-  }
   authMessage.textContent = "Autenticando...";
   try {
-    const payload = await apiRequest(`/api/auth/login?${params.toString()}`, { method: "POST" });
+    const payload = await apiRequest("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password, totp_code: totp || null }),
+    });
     clearDeviceList();
     auth.clearSessionTokens();
     auth.saveSessionTokens(payload.access_token, payload.refresh_token);
@@ -373,6 +421,7 @@ async function loginWithCredentials() {
     passwordInput.value = "";
     totpInput.value = "";
     state.username = payload.user.username;
+    state.role = payload.user.role || "";
     sessionPromptShown = false;
     state.filter = "";
     searchInput.value = "";
@@ -395,12 +444,15 @@ async function registerUser() {
     authMessage.textContent = "Para crear usuario escribe usuario, email y contrasena.";
     return;
   }
-  const params = new URLSearchParams({ username, email, password });
-  authMessage.textContent = "Creando usuario...";
+  authMessage.textContent = "Creando administrador...";
   try {
-    await apiRequest(`/api/auth/register?${params.toString()}`, { method: "POST" });
+    await apiRequest("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, email, password }),
+    });
   } catch (error) {
-    authMessage.textContent = `No se pudo crear usuario: ${error.message}`;
+    authMessage.textContent = `No se pudo crear el administrador: ${error.message}`;
     return;
   }
   emailInput.value = "";
@@ -476,6 +528,10 @@ async function registerStoreComputer() {
   if (registering || newDeviceName.disabled) {
     return;
   }
+  if (!isAdmin()) {
+    addMessage.textContent = "Solo el administrador puede registrar sucursales.";
+    return;
+  }
   registering = true;
   const registerDeviceButton = document.querySelector("#registerDeviceButton");
   registerDeviceButton.disabled = true;
@@ -545,7 +601,8 @@ function showView(name) {
       (name === "computers" && view.id === "computersView") ||
       (name === "attended" && view.id === "attendedView") ||
       (name === "files" && view.id === "filesView") ||
-      (name === "logs" && view.id === "logsView");
+      (name === "logs" && view.id === "logsView") ||
+      (name === "viewers" && view.id === "viewersView");
     view.hidden = !isMatch;
   });
   document.querySelectorAll(".nav-item").forEach((item) => {
@@ -674,8 +731,70 @@ document.querySelector("#addComputerButton").addEventListener("click", async () 
   if (!(await ensureSession())) {
     return;
   }
+  if (!isAdmin()) {
+    window.alert("Solo el administrador puede agregar equipos.");
+    return;
+  }
   resetAddDialog();
   addDialog.showModal();
+});
+
+async function loadViewers() {
+  const list = document.querySelector("#viewersList");
+  if (!isAdmin()) {
+    list.innerHTML = "<li>Solo el administrador ve los visores.</li>";
+    return;
+  }
+  try {
+    const payload = await apiRequest("/api/viewers");
+    const viewers = payload.viewers || [];
+    list.innerHTML = viewers.length
+      ? viewers.map((viewer) => `<li>${escapeHtml(viewer.username)} · ${escapeHtml(viewer.email || "")}</li>`).join("")
+      : "<li>Aun no hay visores. Agrega uno para que otra persona pueda entrar.</li>";
+  } catch (error) {
+    list.innerHTML = `<li>No se pudieron cargar los visores: ${escapeHtml(error.message)}</li>`;
+  }
+}
+
+function openViewerDialog() {
+  document.querySelector("#viewerMessage").textContent = "";
+  document.querySelector("#viewerUsername").value = "";
+  document.querySelector("#viewerEmail").value = "";
+  document.querySelector("#viewerPassword").value = "";
+  viewerDialog.showModal();
+}
+
+addViewerButton.addEventListener("click", async () => {
+  if (!(await ensureSession()) || !isAdmin()) {
+    return;
+  }
+  openViewerDialog();
+});
+document.querySelector("#viewersAddButton").addEventListener("click", openViewerDialog);
+document.querySelector("#viewersBackButton").addEventListener("click", () => showView("computers"));
+document.querySelector("#closeViewerButton").addEventListener("click", () => viewerDialog.close());
+document.querySelector("#viewerForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const message = document.querySelector("#viewerMessage");
+  const username = document.querySelector("#viewerUsername").value.trim();
+  const email = document.querySelector("#viewerEmail").value.trim();
+  const password = document.querySelector("#viewerPassword").value;
+  if (!username || !email || !password) {
+    message.textContent = "Escribe usuario, email y contrasena del visor.";
+    return;
+  }
+  message.textContent = "Creando visor...";
+  try {
+    await apiRequest("/api/viewers", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, email, password }),
+    });
+    message.textContent = `Visor ${username} creado. Ya puede entrar con ese usuario.`;
+    await loadViewers();
+  } catch (error) {
+    message.textContent = `No se pudo crear el visor: ${error.message}`;
+  }
 });
 
 document.querySelector("#helpNav").addEventListener("click", (event) => {
@@ -707,6 +826,9 @@ document.querySelectorAll("[data-view]").forEach((item) => {
     showView(view);
     if (view === "logs") {
       loadLogs();
+    }
+    if (view === "viewers") {
+      loadViewers();
     }
   });
 });
@@ -780,6 +902,7 @@ window.addEventListener("storage", (event) => {
 });
 
 loadConnectInfo();
+loadAuthStatus();
 loadDevicesFromApi();
 if (!hasSession()) {
   openAccountDialog();

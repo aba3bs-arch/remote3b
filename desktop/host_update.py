@@ -157,7 +157,10 @@ def check_for_update(env: dict, current_build: str, find_panel=None) -> Path | N
             break
         except (OSError, ValueError):
             continue
-    if not isinstance(offer, dict) or not offer.get("build") or offer.get("build") == current_build:
+    if not isinstance(offer, dict) or not offer.get("build"):
+        log("El panel todavia no ofrece el host de Windows para actualizar.")
+        return None
+    if offer.get("build") == current_build:
         return None
     sha = str(offer.get("sha256") or "")
     tried = set()

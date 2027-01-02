@@ -91,9 +91,7 @@ _client_dir = str(runtime_root() / "client")
 if _client_dir not in sys.path:
     sys.path.append(_client_dir)
 import discovery  # noqa: E402
-from version import HOST_BUILD  # noqa: E402
-
-PANEL_BUILD = "2026.12.28"
+from version import HOST_BUILD, PANEL_BUILD  # noqa: E402
 server_identity = discovery.ServerIdentity.load(DATA_DIR)
 
 # Store connected devices (runtime overlay on persisted records)
@@ -165,6 +163,43 @@ def _current_user_id(authorization: Optional[str]) -> str:
     return _current_user_payload(authorization)['sub']
 
 
+def _current_user(authorization: Optional[str]) -> dict:
+    user_id = _current_user_id(authorization)
+    user = security_manager.user_by_id(user_id)
+    if user is None:
+        _sync_store()
+        user = security_manager.user_by_id(user_id)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    security_manager.ensure_roles()
+    return user
+
+
+def _require_admin(authorization: Optional[str]) -> dict:
+    user = _current_user(authorization)
+    if security_manager.user_role(user) != "admin":
+        raise HTTPException(status_code=403, detail="Solo el administrador puede hacer esto.")
+    return user
+
+
+async def _auth_fields(request: Request, **query_values) -> dict:
+    """Accept login data from JSON or from the query string used by older panels."""
+    payload = {}
+    content_type = (request.headers.get("content-type") or "").lower()
+    if "application/json" in content_type:
+        try:
+            loaded = await request.json()
+        except Exception:
+            loaded = {}
+        if isinstance(loaded, dict):
+            payload = loaded
+    values = {}
+    for key, query_value in query_values.items():
+        raw = payload.get(key, query_value)
+        values[key] = raw.strip() if isinstance(raw, str) else raw
+    return values
+
+
 def _device_from_token(authorization: Optional[str]) -> tuple[str, dict]:
     try:
         payload = security_manager.verify_token(_authorization_token(authorization))
@@ -230,9 +265,6 @@ def _require_device_access(device_id: str, authorization: Optional[str]) -> str:
         _sync_store()
     if device_id not in connected_devices:
         raise HTTPException(status_code=404, detail="Device not found")
-
-    if connected_devices[device_id].get('user_id') != user_id:
-        raise HTTPException(status_code=403, detail="Device is not assigned to this user")
     return user_id
 
 
@@ -469,40 +501,87 @@ async def remote_session():
 
 
 # ===== AUTHENTICATION ENDPOINTS =====
+@app.get("/api/auth/status")
+async def auth_status():
+    """Tell the panel whether the first administrator still has to be created."""
+    _sync_store()
+    security_manager.ensure_roles()
+    return {
+        "status": "success",
+        "needs_setup": len(security_manager.users) == 0,
+        "has_users": len(security_manager.users) > 0,
+    }
+
+
 @app.post("/api/auth/register")
-async def register(username: str, email: str, password: str):
-    """Register a new user"""
+async def register(
+    request: Request,
+    username: str = "",
+    email: str = "",
+    password: str = "",
+):
+    """Create the first administrator of this panel."""
     try:
         _sync_store()
-        user = security_manager.register_user(username, email, password)
+        security_manager.ensure_roles()
+        fields = await _auth_fields(request, username=username, email=email, password=password)
+        if security_manager.users:
+            raise HTTPException(
+                status_code=403,
+                detail="El administrador crea los visores. Pide tu usuario para entrar.",
+            )
+        user = security_manager.register_user(
+            fields.get("username") or "",
+            fields.get("email") or "",
+            fields.get("password") or "",
+            role="admin",
+        )
         return {
             "status": "success",
-            "message": "User registered successfully",
+            "message": "Administrador creado.",
             "user_id": user['id'],
-            "username": user['username']
+            "username": user['username'],
+            "role": "admin",
         }
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/auth/login")
-async def login(username: str, password: str, totp_code: str = None):
+async def login(
+    request: Request,
+    username: str = "",
+    password: str = "",
+    totp_code: str = None,
+):
     """Login user"""
     try:
         _sync_store()
-        user, tokens = security_manager.login_user(username, password, totp_code)
+        fields = await _auth_fields(
+            request,
+            username=username,
+            password=password,
+            totp_code=totp_code,
+        )
+        if not fields.get("username") or not fields.get("password"):
+            raise HTTPException(status_code=400, detail="Escribe usuario y contrasena.")
+        user, tokens = security_manager.login_user(
+            fields.get("username") or "",
+            fields.get("password") or "",
+            fields.get("totp_code") or None,
+        )
+        public = security_manager.public_user(user)
         return {
             "status": "success",
-            "message": "Login successful",
+            "message": "Sesion iniciada.",
             "access_token": tokens['access_token'],
             "refresh_token": tokens['refresh_token'],
-            "user": {
-                "id": user['id'],
-                "username": user['username'],
-                "email": user['email'],
-                "two_factor_enabled": user.get('two_factor_enabled', False)
-            }
+            "user": public,
         }
+    except HTTPException:
+        raise
     except ValueError as e:
         raise HTTPException(status_code=401, detail=str(e))
 
@@ -540,7 +619,7 @@ async def confirm_2fa(user_id: str, totp_code: str):
 async def register_device(device_name: str, os: str, authorization: str = Header(None)):
     """Register a new device"""
     try:
-        user_id = _current_user_id(authorization)
+        user_id = _require_admin(authorization)["id"]
         device_name = device_name.strip()
         if not device_name:
             raise HTTPException(status_code=400, detail="Escribe el nombre de la sucursal.")
@@ -589,13 +668,12 @@ async def register_device(device_name: str, os: str, authorization: str = Header
 async def list_devices(authorization: str = Header(None)):
     """List all devices"""
     try:
-        user_id = _current_user_id(authorization)
+        _current_user_id(authorization)
         _sync_store()
         
         devices = [
             _device_payload(dev_id, device_info)
             for dev_id, device_info in connected_devices.items()
-            if device_info.get('user_id') == user_id
         ]
         devices.sort(
             key=lambda item: (item.get("device_name") or "").lower()
@@ -764,7 +842,9 @@ async def session_viewer_socket(websocket: WebSocket, device_id: str, token: Opt
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
         user_id = payload.get("sub")
-        if device_id not in connected_devices or connected_devices[device_id]["user_id"] != user_id:
+        if device_id not in connected_devices:
+            _sync_store()
+        if not _known_user(user_id) or device_id not in connected_devices:
             await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
             return
     except ValueError:
@@ -893,9 +973,10 @@ async def mark_device_accessed(device_id: str, authorization: str = Header(None)
 @app.get("/api/devices/{device_id}/installer")
 async def device_installer(device_id: str, request: Request, authorization: str = Header(None)):
     """Return a copy/paste Always-ON installer command for a store computer."""
-    user_id = _require_device_access(device_id, authorization)
+    user_id = _require_admin(authorization)["id"]
+    _require_device_access(device_id, authorization)
     device = connected_devices[device_id]
-    device_token = security_manager.create_device_token(device_id, user_id)
+    device_token = security_manager.create_device_token(device_id, device.get("user_id") or user_id)
     install_code = device.get("install_code") or secrets.token_urlsafe(12)
     device["install_code"] = install_code
     app_store.install_codes()[install_code] = {
@@ -956,6 +1037,7 @@ async def install_host_config(request: Request, code: str = Query(...)):
 @app.get("/api/devices/{device_id}/host-setup")
 async def download_host_setup(device_id: str, request: Request, authorization: str = Header(None)):
     """Download a RemotePC-style host installer for one registered store computer."""
+    _require_admin(authorization)
     _require_device_access(device_id, authorization)
     agent_exe = windows_agent_exe()
     if agent_exe is None:
@@ -1046,18 +1128,45 @@ async def download_discovery_script():
 
 @app.get("/api/me")
 async def current_user(authorization: str = Header(None)):
-    payload = _current_user_payload(authorization)
-    user = next((item for item in security_manager.users.values() if item["id"] == payload["sub"]), None)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+    user = _current_user(authorization)
     return {
         "status": "success",
-        "user": {
-            "id": user["id"],
-            "username": user["username"],
-            "email": user["email"],
-        }
+        "user": security_manager.public_user(user),
     }
+
+
+@app.get("/api/viewers")
+async def list_viewers(authorization: str = Header(None)):
+    """List viewer accounts created by the administrator."""
+    _require_admin(authorization)
+    return {"status": "success", "viewers": security_manager.list_viewers()}
+
+
+@app.post("/api/viewers")
+async def create_viewer(
+    request: Request,
+    username: str = "",
+    email: str = "",
+    password: str = "",
+    authorization: str = Header(None),
+):
+    """Create a viewer who can enter the panel and see the store computers."""
+    _require_admin(authorization)
+    try:
+        fields = await _auth_fields(request, username=username, email=email, password=password)
+        user = security_manager.register_user(
+            fields.get("username") or "",
+            fields.get("email") or "",
+            fields.get("password") or "",
+            role="viewer",
+        )
+        return {
+            "status": "success",
+            "message": "Visor creado. Ya puede entrar con su usuario.",
+            "viewer": security_manager.public_user(user),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
 
 
 @app.post("/api/auth/refresh")
@@ -1250,8 +1359,9 @@ async def file_transfer_status(file_id: str, authorization: str = Header(None)):
         raise HTTPException(status_code=404, detail="File transfer not found")
 
     device_id = transfer.get("device_id")
-    if device_id not in connected_devices or connected_devices[device_id]["user_id"] != user_id:
+    if device_id not in connected_devices:
         raise HTTPException(status_code=403, detail="File transfer is not assigned to this user")
+    _require_device_access(device_id, authorization)
 
     return {
         "status": "success",
@@ -1264,11 +1374,7 @@ async def file_transfer_status(file_id: str, authorization: str = Header(None)):
 async def admin_summary(authorization: str = Header(None)):
     """Return authorized dashboard metrics for the current user."""
     user_id = _current_user_id(authorization)
-    user_devices = {
-        dev_id: info
-        for dev_id, info in connected_devices.items()
-        if info["user_id"] == user_id
-    }
+    user_devices = dict(connected_devices)
     online_devices = [dev_id for dev_id in user_devices if dev_id in connection_manager.active_connections]
     user_events = [event for event in audit_events if event["user_id"] == user_id][-20:]
     user_transfers = [

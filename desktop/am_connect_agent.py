@@ -170,12 +170,12 @@ def status_file() -> Path:
     return log_path().parent / "agent-status.txt"
 
 
-UPDATE_CHECK_SECONDS = 15 * 60
+UPDATE_CHECK_SECONDS = 5 * 60
 
 
 def watch_for_updates() -> None:
     """Replace this host with the one the panel offers, without a new visit."""
-    time.sleep(90)
+    time.sleep(20)
     while True:
         try:
             env = host_update.read_env()
